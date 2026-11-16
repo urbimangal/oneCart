@@ -53,6 +53,8 @@ const defaultOrigins = [
   "http://127.0.0.1:5173",
   "http://127.0.0.1:5174",
   "http://127.0.0.1:8000",
+  "https://onecart-frontend2-yg0h.onrender.com",
+  "https://onecart-admin2-0555.onrender.com",
 ];
 
 const envOrigins = [

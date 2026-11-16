@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useState } from "react";
 import Sidebar from "../component/Sidebar";
 import Nav from "../component/Nav";
 import axios from "axios";
-import { AuthDataContext } from "../context/authContext";
+import { AuthDataContext } from "../context/AuthContext";
 import { FaBoxes, FaTrashAlt, FaStore, FaSearch } from "react-icons/fa";
 import { MdRefresh } from "react-icons/md";
 
