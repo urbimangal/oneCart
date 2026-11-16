@@ -1,120 +1,288 @@
 import User from "../model/userModel.js";
 import validator from "validator";
 import bcrypt from "bcryptjs";
-import { genToken, genToken1 } from "../config/token.js";
+import crypto from "crypto";
+import { generateToken } from "../config/token.js";
+import { verifyFirebaseIdToken } from "../config/firebase.js";
+
+const getCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+});
+
+/**
+ * Customer Registration
+ * Enforces role: 'customer' to strictly prevent privilege escalation.
+ */
 export const registration = async (req, res) => {
   try {
     const { name, email, password } = req.body;
-    const existUser = await User.findOne({ email });
-    if (existUser) {
-      return res.status(400).json({ message: "User already exist" });
+
+    if (!name || name.trim().length < 2) {
+      return res.status(400).json({ success: false, message: "Name must be at least 2 characters long." });
     }
-    if (!validator.isEmail(email)) {
-      return res.status(400).json({ message: "Enter valid email" });
+
+    if (!email || !validator.isEmail(email)) {
+      return res.status(400).json({ success: false, message: "Please enter a valid email address." });
     }
-    if (password.length < 8) {
-      return res.status(400).json({ message: "Enter Strong Password" });
+
+    if (!password || password.length < 8) {
+      return res.status(400).json({ success: false, message: "Password must be at least 8 characters long." });
     }
-    let hashPassword = await bcrypt.hash(password, 10);
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) {
+      return res.status(400).json({ success: false, message: "An account with this email already exists." });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    // SECURITY: Force role to 'customer' regardless of any role field in req.body
     const user = await User.create({
-      name,
-      email,
-      password: hashPassword,
+      name: name.trim(),
+      email: normalizedEmail,
+      password: hashedPassword,
+      role: "customer",
+      status: "active",
     });
-    let token = await genToken(user._id);
-    res.cookie("token", token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-    console.log(req.body);
-    // return res.status(201).json(user);
-    console.log("ROUTE HIT");
-    return res.status(200).json({
-      message: "Registration route working",
+
+    const token = generateToken(user._id, "customer");
+    res.cookie("token", token, getCookieOptions());
+
+    return res.status(201).json({
+      success: true,
+      message: "Customer account registered successfully.",
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+      },
+      token,
     });
   } catch (error) {
-    console.log("Status:", error.response?.status);
-    console.log("Data:", error.response?.data);
-    console.log("registration error");
-    return res.status(500).json({ message: `registration error ${error}` });
+    console.error("Registration error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error during registration." });
   }
 };
+
+/**
+ * Universal Login for Customers, Sellers, and Admins
+ */
 export const login = async (req, res) => {
   try {
-    let { email, password } = req.body;
-    let user = await User.findOne({ email });
-    if (!user) {
-      return res.status(404).json({ message: "User is not found" });
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: "Email and password are required." });
     }
-    let isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch)
-      return res.status(400).json({ message: "Incorrect Password" });
-    let token = await genToken(user._id);
-    res.cookie("token", token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail });
+    if (!user) {
+      return res.status(401).json({ success: false, message: "Invalid email or password." });
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
+      return res.status(401).json({ success: false, message: "Invalid email or password." });
+    }
+
+    if (user.status === "suspended") {
+      return res.status(403).json({ success: false, message: "Your account has been suspended. Please contact support." });
+    }
+
+    const token = generateToken(user._id, user.role);
+    res.cookie("token", token, getCookieOptions());
+
+    return res.status(200).json({
+      success: true,
+      message: "Login successful.",
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+      },
+      token,
     });
-    return res.status(201).json(user);
   } catch (error) {
-    console.log("login error");
-    return res.status(500).json({ message: `Login error ${error}` });
+    console.error("Login error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error during login." });
   }
 };
+
+/**
+ * Logout
+ * Clears authentication cookie
+ */
 export const logout = async (req, res) => {
   try {
-    res.clearCookie("token");
-    return res.status(200).json({ message: "logout successfull" });
+    res.clearCookie("token", getCookieOptions());
+    return res.status(200).json({ success: true, message: "Logged out successfully." });
   } catch (error) {
-    console.log("logout error");
-    return res.status(500).json({ message: `Logout error ${error}` });
+    console.error("Logout error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error during logout." });
   }
 };
+
+/**
+ * Google Login with Cryptographic Firebase ID Token Verification
+ * The backend never trusts unverified email or name directly from req.body.
+ * Never promotes users to admin or seller via Google Login.
+ */
 export const googleLogin = async (req, res) => {
   try {
-    let { name, email } = req.body;
-    let user = await User.findOne({ email });
-    if (!user) {
-      user = await User.create({ name, email, password: "google-auth-user" });
+    const { idToken } = req.body;
+
+    if (!idToken) {
+      return res.status(400).json({
+        success: false,
+        message: "Firebase ID token is required for Google login verification.",
+      });
     }
-    let token = await genToken(user._id);
-    res.cookie("token", token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+
+    // Verify token using Firebase Admin SDK
+    let verifiedPayload;
+    try {
+      verifiedPayload = await verifyFirebaseIdToken(idToken);
+    } catch (verifyErr) {
+      return res.status(401).json({
+        success: false,
+        message: verifyErr.message || "Failed to verify Firebase authentication token.",
+      });
+    }
+
+    const { email, name } = verifiedPayload;
+    if (!email || !validator.isEmail(email)) {
+      return res.status(400).json({
+        success: false,
+        message: "Verified token did not contain a valid email address.",
+      });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    let user = await User.findOne({ email: normalizedEmail });
+
+    if (!user) {
+      // New user registering via Google: strictly assigned 'customer' role
+      const randomPassword = await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 10);
+      user = await User.create({
+        name: name?.trim() || "Google User",
+        email: normalizedEmail,
+        password: randomPassword,
+        role: "customer",
+        status: "active",
+      });
+    } else {
+      // Existing user logging in: NEVER automatically elevate or overwrite their role
+      if (user.status === "suspended") {
+        return res.status(403).json({
+          success: false,
+          message: "Your account has been suspended. Please contact customer support.",
+        });
+      }
+    }
+
+    const token = generateToken(user._id, user.role);
+    res.cookie("token", token, getCookieOptions());
+
+    return res.status(200).json({
+      success: true,
+      message: "Google login successful.",
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+      },
+      token,
     });
-    console.log(user);
-    return res.status(200).json(user);
   } catch (error) {
-    console.log(error);
-    console.log("google login error");
-    return res.status(500).json({ message: `google login error ${error}` });
+    console.error("Google login error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error during Google login.",
+    });
   }
 };
+
+/**
+ * Admin Login
+ * Verifies against ADMIN_EMAIL and ADMIN_PASSWORD environment variables.
+ * Protects bootstrap process and validates admin account status.
+ * Never promotes an existing customer account to admin.
+ */
 export const adminLogin = async (req, res) => {
   try {
-    let { email, password } = req.body;
-    if (
-      email === process.env.ADMIN_EMAIL &&
-      password === process.env.ADMIN_PASSWORD
-    ) {
-      let token = await genToken1(email)
-      res.cookie("token", token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: "none",
-        maxAge: 1 * 24 * 60 * 60 * 1000,
-      });
-      return res.status(200).json(token)
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: "Admin email and password are required." });
     }
-    return res.status(400).json({message:"Invalid credentials"})
+
+    const adminEnvEmail = process.env.ADMIN_EMAIL?.toLowerCase().trim();
+    const adminEnvPassword = process.env.ADMIN_PASSWORD;
+
+    if (!adminEnvEmail || !adminEnvPassword) {
+      return res.status(500).json({ success: false, message: "Admin credentials are not configured on server." });
+    }
+
+    if (email.toLowerCase().trim() !== adminEnvEmail || password !== adminEnvPassword) {
+      return res.status(401).json({ success: false, message: "Invalid administrator credentials." });
+    }
+
+    // Check if an account with this email exists
+    let adminUser = await User.findOne({ email: adminEnvEmail });
+    if (!adminUser) {
+      // Initial bootstrap: create dedicated admin account
+      const hashedPassword = await bcrypt.hash(adminEnvPassword, 10);
+      adminUser = await User.create({
+        name: "Platform Administrator",
+        email: adminEnvEmail,
+        password: hashedPassword,
+        role: "admin",
+        status: "active",
+      });
+    } else {
+      // Account exists: ensure it is not a compromised or converted customer account
+      if (adminUser.role !== "admin") {
+        return res.status(403).json({
+          success: false,
+          message: "Account role conflict: Existing account is registered as a customer and cannot be promoted to admin via login.",
+        });
+      }
+
+      if (adminUser.status === "suspended") {
+        return res.status(403).json({
+          success: false,
+          message: "Administrator account is suspended. Please contact root support.",
+        });
+      }
+    }
+
+    const token = generateToken(adminUser._id, "admin");
+    res.cookie("token", token, getCookieOptions());
+
+    return res.status(200).json({
+      success: true,
+      message: "Admin login successful.",
+      user: {
+        _id: adminUser._id,
+        name: adminUser.name,
+        email: adminUser.email,
+        role: "admin",
+      },
+      token,
+    });
   } catch (error) {
-    console.log(error);
-    console.log("Admin login error");
-    return res.status(500).json({ message: `Admin login error ${error}` });
+    console.error("Admin login error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error during admin login." });
   }
 };

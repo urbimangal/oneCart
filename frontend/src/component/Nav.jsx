@@ -89,25 +89,42 @@ function Nav() {
         </div>
       )}
       {showProfile && (
-        <div className="absolute w-[220px] h-[150px] bg-[black] top-[110%] right-[4%] border-[1px] border-[gray] rounded-[10px] z-10">
-          <ul className="w-[100%] h-[100%] flex items-start justify-around text-white flex-col text-[17px] py-[10px]">
+        <div className="absolute w-[220px] bg-[black] top-[110%] right-[4%] border-[1px] border-[gray] rounded-[10px] z-10 p-2 shadow-xl">
+          <ul className="w-[100%] flex items-start flex-col text-white text-[15px] gap-1">
             {!userData && (
               <li
-                className="w-[100%] hover:bg-zinc-800 px-[15px] py-[10px] cursor-pointer rounded-[10px]"
+                className="w-[100%] hover:bg-zinc-800 px-[15px] py-[8px] cursor-pointer rounded-[8px]"
                 onClick={() => {navigate("/login");setShowProfile(false)}}
               >
                 Login
               </li>
             )}
-            {userData && <li onClick={()=>{handleLogout();setShowProfile(false)}} className="w-[100%] hover:bg-zinc-800 px-[15px] py-[10px] cursor-pointer rounded-[10px]">
-              Logout
-            </li>}
-            <li onClick={()=>navigate("/orders")} className="w-[100%] hover:bg-zinc-800 px-[15px] py-[10px] cursor-pointer rounded-[10px]">
-              Orders
-            </li>
-            <li onClick={()=>navigate("/about")} className="w-[100%] hover:bg-zinc-800 px-[15px] py-[10px] cursor-pointer rounded-[10px]">
-              About
-            </li>
+            {userData && (
+              <>
+                <li
+                  onClick={() => {
+                    if (userData.role === "seller") {
+                      navigate("/seller/dashboard");
+                    } else {
+                      navigate("/seller/apply");
+                    }
+                    setShowProfile(false);
+                  }}
+                  className="w-[100%] hover:bg-zinc-800 px-[15px] py-[8px] cursor-pointer rounded-[8px] text-teal-400 font-semibold"
+                >
+                  {userData.role === "seller" ? "Seller Dashboard" : "Become a Seller"}
+                </li>
+                <li onClick={()=>navigate("/orders")} className="w-[100%] hover:bg-zinc-800 px-[15px] py-[8px] cursor-pointer rounded-[8px]">
+                  My Orders
+                </li>
+                <li onClick={()=>navigate("/about")} className="w-[100%] hover:bg-zinc-800 px-[15px] py-[8px] cursor-pointer rounded-[8px]">
+                  About
+                </li>
+                <li onClick={()=>{handleLogout();setShowProfile(false)}} className="w-[100%] hover:bg-zinc-800 px-[15px] py-[8px] cursor-pointer rounded-[8px] text-rose-400">
+                  Logout
+                </li>
+              </>
+            )}
           </ul>
         </div>
       )}

@@ -1,8 +1,13 @@
-import express from "express"
-import isAuth from "../middleware/isAuth.js";
+import express from "express";
+import { authenticate, authorize } from "../middleware/authMiddleware.js";
 import { getAdmin, getCurrentUser } from "../controller/userController.js";
-import adminAuth from "../middleware/adminAuth.js";
-let userRoutes=express.Router();
-userRoutes.get("/getCurrentUser",isAuth,getCurrentUser)
-userRoutes.get("/getAdmin",adminAuth,getAdmin)
-export default userRoutes
+
+const userRoutes = express.Router();
+
+// Get profile of authenticated user
+userRoutes.get("/getCurrentUser", authenticate, getCurrentUser);
+
+// Get admin status (strictly protected by role === 'admin')
+userRoutes.get("/getAdmin", authenticate, authorize("admin"), getAdmin);
+
+export default userRoutes;

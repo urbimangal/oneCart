@@ -71,8 +71,8 @@ function ShopContext({children}) {
             if(cartItem[items][item]>0){
               totalCount+=cartItem[items][item]
             }
-          } catch (error) {
-            
+          } catch (_err) {
+            // Ignored safe parsing
           }
         }
       }
@@ -94,13 +94,14 @@ function ShopContext({children}) {
       let totalAmount=0;
       for(const items in cartItem){
         let itemInfo=products.find((product)=>product._id===items);
+        if (!itemInfo) continue;
         for(const item in cartItem[items]){
           try {
-            if(cartItem[items][item]>0){
+            if(cartItem[items][item]>0 && itemInfo.price){
               totalAmount+=itemInfo.price*cartItem[items][item]
             }
-          } catch (error) {
-            
+          } catch (_err) {
+            // Ignored safe parsing
           }
         }
       }

@@ -30,12 +30,9 @@ function Login() {
   const googleLogin=async()=>{
     try {
       const response=await signInWithPopup(auth,provider)
-      let user=response.user
-      let name=user.displayName
-      let email=user.email
-      const result=await axios.post(serverUrl+"/api/auth/googleLogin",{name,email},{withCredentials:true})
+      const idToken = await response.user.getIdToken();
+      const result=await axios.post(serverUrl+"/api/auth/googleLogin",{idToken},{withCredentials:true})
       console.log(result.data)
-      console.log(response.user)
       await getCurrentUser();
       navigate("/");
     } catch (error) {

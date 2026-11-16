@@ -1,50 +1,635 @@
-import uploadOnCloudinary from "../config/cloudinary.js"
-import Product from "../model/productModel.js"
+import Product from "../model/productModel.js";
+import SellerProfile from "../model/sellerProfileModel.js";
+import { uploadToCloudinary, deleteFromCloudinary } from "../config/cloudinary.js";
+import mongoose from "mongoose";
 
-export const addProduct=async(req,res)=>{
-    try {
-        let {name,description,price,category,subCategory,sizes}=req.body
-        let image1=await uploadOnCloudinary(req.files.image1[0].path)
-        let image2=await uploadOnCloudinary(req.files.image2[0].path)
-        let image3=await uploadOnCloudinary(req.files.image3[0].path)
-        let image4=await uploadOnCloudinary(req.files.image4[0].path)
-        let productData={
-            name,
-            description,
-            price:Number(price),
-            category,
-            subCategory,
-            sizes:JSON.parse(sizes),
-            bestSeller:req.body.bestSeller==="true" || req.body.bestSeller===true,
-            date:Date.now(),
-            image1,
-            image2,
-            image3,
-            image4
+/**
+ * Helper: Extract and upload image files from Multer
+ */
+const processUploadedImages = async (req) => {
+  const images = [];
+
+  // Check array of files under req.files.images
+  if (req.files?.images && Array.isArray(req.files.images)) {
+    for (const file of req.files.images) {
+      const uploadResult = await uploadToCloudinary(file.path);
+      if (uploadResult) images.push(uploadResult);
+    }
+  }
+
+  // Check legacy fields: image1, image2, image3, image4
+  const legacyKeys = ["image1", "image2", "image3", "image4"];
+  for (const key of legacyKeys) {
+    if (req.files?.[key] && req.files[key][0]) {
+      const uploadResult = await uploadToCloudinary(req.files[key][0].path);
+      if (uploadResult) images.push(uploadResult);
+    }
+  }
+
+  // Single file under req.file
+  if (req.file) {
+    const uploadResult = await uploadToCloudinary(req.file.path);
+    if (uploadResult) images.push(uploadResult);
+  }
+
+  return images;
+};
+
+/**
+ * Add / Create Product
+ * Endpoint: POST /api/products and POST /api/product/addProduct
+ * Access: Approved Seller or Admin
+ */
+export const addProduct = async (req, res) => {
+  try {
+    const {
+      name,
+      description,
+      price,
+      category,
+      subCategory,
+      sizes,
+      stock,
+      bestSeller,
+      status,
+    } = req.body;
+
+    // Validation
+    if (!name || name.trim().length < 2) {
+      return res.status(400).json({ success: false, message: "Product name must be at least 2 characters." });
+    }
+
+    if (!description || description.trim().length < 5) {
+      return res.status(400).json({ success: false, message: "Product description must be at least 5 characters." });
+    }
+
+    const parsedPrice = Number(price);
+    if (isNaN(parsedPrice) || parsedPrice <= 0) {
+      return res.status(400).json({ success: false, message: "Product price must be a valid positive number." });
+    }
+
+    if (!category || category.trim().length === 0) {
+      return res.status(400).json({ success: false, message: "Product category is required." });
+    }
+
+    const parsedStock = stock !== undefined ? Number(stock) : 0;
+    if (isNaN(parsedStock) || parsedStock < 0) {
+      return res.status(400).json({ success: false, message: "Stock quantity must be a non-negative number." });
+    }
+
+    // Determine seller ownership: Seller is strictly extracted from authenticated user
+    let sellerId = req.user._id;
+    if (req.user.role === "admin" && req.body.sellerId) {
+      if (mongoose.Types.ObjectId.isValid(req.body.sellerId)) {
+        sellerId = req.body.sellerId;
+      }
+    }
+
+    // Process sizes (support JSON string or array)
+    let parsedSizes = [];
+    if (sizes) {
+      if (typeof sizes === "string") {
+        try {
+          parsedSizes = JSON.parse(sizes);
+        } catch (e) {
+          parsedSizes = sizes.split(",").map((s) => s.trim()).filter(Boolean);
         }
-        const product=await Product.create(productData)
-        return res.status(201).json(product)
-    } catch (error) {
-        console.log("AddProduct error");
-        return res.status(500).json({ message: `AddProduct error ${error}` });
+      } else if (Array.isArray(sizes)) {
+        parsedSizes = sizes;
+      }
     }
-}
-export const listProduct=async(req,res)=>{
-    try {
-        const product=await Product.find({})
-        return res.status(200).json(product)
-    } catch (error) {
-        console.log("ListProduct error");
-        return res.status(500).json({ message: `ListProduct error ${error}` });
+
+    // Process images
+    const images = await processUploadedImages(req);
+
+    // Fallback placeholder image if no file was uploaded
+    if (images.length === 0) {
+      images.push({
+        url: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800",
+        public_id: "placeholder",
+      });
     }
-}
-export const removeProduct=async(req,res)=>{
-    try {
-        let {id}=req.params
-        const product=await Product.findByIdAndDelete(id)
-        return res.status(200).json(product)
-    } catch (error) {
-        console.log("DeleteProduct error");
-        return res.status(500).json({ message: `DeleteProduct error ${error}` });
+
+    const productData = {
+      seller: sellerId,
+      name: name.trim(),
+      description: description.trim(),
+      price: parsedPrice,
+      category: category.trim(),
+      subCategory: subCategory?.trim() || "",
+      sizes: parsedSizes,
+      stock: parsedStock,
+      status: status || (parsedStock > 0 ? "active" : "out_of_stock"),
+      bestSeller: bestSeller === true || bestSeller === "true",
+      images,
+      image1: images[0]?.url || "",
+      image2: images[1]?.url || "",
+      image3: images[2]?.url || "",
+      image4: images[3]?.url || "",
+      date: Date.now(),
+    };
+
+    const product = await Product.create(productData);
+
+    return res.status(201).json({
+      success: true,
+      message: "Product created successfully.",
+      product,
+    });
+  } catch (error) {
+    console.error("addProduct error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while creating product." });
+  }
+};
+
+/**
+ * Public Product Catalog with Search, Filtering, Sorting & Pagination
+ * Endpoint: GET /api/products and GET /api/product/list
+ * Access: Public
+ */
+export const listProduct = async (req, res) => {
+  try {
+    const {
+      page,
+      limit,
+      search,
+      category,
+      subCategory,
+      minPrice,
+      maxPrice,
+      seller,
+      inStock,
+      bestSeller,
+      sort,
+      status,
+    } = req.query;
+
+    const query = {};
+
+    // By default, public storefront only sees 'active' products
+    if (status) {
+      query.status = status;
+    } else {
+      query.status = "active";
     }
-}
+
+    // Search query: case-insensitive match on name, description, category, subCategory
+    if (search && search.trim()) {
+      const term = search.trim();
+      query.$or = [
+        { name: { $regex: term, $options: "i" } },
+        { description: { $regex: term, $options: "i" } },
+        { category: { $regex: term, $options: "i" } },
+        { subCategory: { $regex: term, $options: "i" } },
+      ];
+    }
+
+    // Category filter (supports multiple categories separated by comma)
+    if (category) {
+      const categories = category.split(",").map((c) => c.trim()).filter(Boolean);
+      if (categories.length > 0) {
+        query.category = { $in: categories.map((c) => new RegExp(`^${c}$`, "i")) };
+      }
+    }
+
+    // SubCategory filter
+    if (subCategory) {
+      const subCategories = subCategory.split(",").map((c) => c.trim()).filter(Boolean);
+      if (subCategories.length > 0) {
+        query.subCategory = { $in: subCategories.map((c) => new RegExp(`^${c}$`, "i")) };
+      }
+    }
+
+    // Price range filter
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      query.price = {};
+      if (minPrice !== undefined && minPrice !== "") query.price.$gte = Number(minPrice);
+      if (maxPrice !== undefined && maxPrice !== "") query.price.$lte = Number(maxPrice);
+    }
+
+    // Specific Seller filter
+    if (seller && mongoose.Types.ObjectId.isValid(seller)) {
+      query.seller = seller;
+    }
+
+    // In Stock filter
+    if (inStock === "true" || inStock === true) {
+      query.stock = { $gt: 0 };
+    }
+
+    // Best Seller filter
+    if (bestSeller === "true" || bestSeller === true) {
+      query.bestSeller = true;
+    }
+
+    // Sorting strategy
+    let sortOption = { createdAt: -1 }; // default newest
+    if (sort === "price_asc" || sort === "low-high" || sort === "lowToHigh") {
+      sortOption = { price: 1 };
+    } else if (sort === "price_desc" || sort === "high-low" || sort === "highToLow") {
+      sortOption = { price: -1 };
+    } else if (sort === "bestseller" || sort === "popular") {
+      sortOption = { bestSeller: -1, createdAt: -1 };
+    } else if (sort === "rating") {
+      sortOption = { ratingAverage: -1, numReviews: -1 };
+    }
+
+    // Pagination
+    const pageNum = parseInt(page, 10) || 1;
+    const limitNum = parseInt(limit, 10) || 12;
+    const skip = (pageNum - 1) * limitNum;
+
+    // Check if called by legacy endpoint without pagination parameters
+    const isLegacyCall = req.originalUrl.includes("/api/product/list") && !page && !limit;
+
+    if (isLegacyCall) {
+      const allProducts = await Product.find(query)
+        .populate("seller", "name email")
+        .sort(sortOption);
+      // Return raw array to preserve 100% backward compatibility for existing frontend
+      return res.status(200).json(allProducts);
+    }
+
+    const totalProducts = await Product.countDocuments(query);
+    const products = await Product.find(query)
+      .populate("seller", "name email")
+      .sort(sortOption)
+      .skip(skip)
+      .limit(limitNum);
+
+    const totalPages = Math.ceil(totalProducts / limitNum) || 1;
+
+    return res.status(200).json({
+      success: true,
+      total: totalProducts,
+      page: pageNum,
+      limit: limitNum,
+      totalPages,
+      hasPrevPage: pageNum > 1,
+      hasNextPage: pageNum < totalPages,
+      products,
+    });
+  } catch (error) {
+    console.error("listProduct error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while retrieving products." });
+  }
+};
+
+/**
+ * Get Single Product Details (Public)
+ * Endpoint: GET /api/products/:id
+ */
+export const getProductById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid product ID format." });
+    }
+
+    const product = await Product.findById(id).populate("seller", "name email");
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found." });
+    }
+
+    // Fetch seller's public store profile
+    let sellerStore = null;
+    if (product.seller) {
+      sellerStore = await SellerProfile.findOne({ user: product.seller._id }).select(
+        "storeName storeDescription storeLogo businessEmail businessPhone"
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      product,
+      sellerStore,
+    });
+  } catch (error) {
+    console.error("getProductById error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while retrieving product." });
+  }
+};
+
+/**
+ * Get Authenticated Seller's Products
+ * Endpoint: GET /api/products/seller/my-products
+ * Access: Approved Seller
+ */
+export const getMyProducts = async (req, res) => {
+  try {
+    const { page, limit, status, search } = req.query;
+    const query = { seller: req.user._id };
+
+    if (status) {
+      query.status = status;
+    }
+
+    if (search && search.trim()) {
+      query.name = { $regex: search.trim(), $options: "i" };
+    }
+
+    const pageNum = parseInt(page, 10) || 1;
+    const limitNum = parseInt(limit, 10) || 20;
+    const skip = (pageNum - 1) * limitNum;
+
+    const totalProducts = await Product.countDocuments(query);
+    const products = await Product.find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limitNum);
+
+    const totalPages = Math.ceil(totalProducts / limitNum) || 1;
+
+    return res.status(200).json({
+      success: true,
+      total: totalProducts,
+      page: pageNum,
+      limit: limitNum,
+      totalPages,
+      products,
+    });
+  } catch (error) {
+    console.error("getMyProducts error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while fetching seller products." });
+  }
+};
+
+/**
+ * Update Product with Server-Side Ownership Enforcement
+ * Endpoint: PUT /api/products/:id
+ * Access: Product Owner (Seller) or Admin
+ */
+export const updateProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid product ID format." });
+    }
+
+    const product = await Product.findById(id);
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found." });
+    }
+
+    // SERVER-SIDE OWNERSHIP CHECK
+    const isOwner = product.seller.toString() === req.user._id.toString();
+    const isAdmin = req.user.role === "admin";
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: "Access forbidden. You do not have permission to modify this product.",
+      });
+    }
+
+    const {
+      name,
+      description,
+      price,
+      category,
+      subCategory,
+      sizes,
+      stock,
+      status,
+      bestSeller,
+    } = req.body;
+
+    if (name) product.name = name.trim();
+    if (description) product.description = description.trim();
+    if (price !== undefined) {
+      const p = Number(price);
+      if (isNaN(p) || p <= 0) {
+        return res.status(400).json({ success: false, message: "Price must be a valid positive number." });
+      }
+      product.price = p;
+    }
+    if (category) product.category = category.trim();
+    if (subCategory !== undefined) product.subCategory = subCategory.trim();
+    if (stock !== undefined) {
+      const s = Number(stock);
+      if (isNaN(s) || s < 0) {
+        return res.status(400).json({ success: false, message: "Stock must be a non-negative number." });
+      }
+      product.stock = s;
+    }
+    if (sizes) {
+      if (typeof sizes === "string") {
+        try {
+          product.sizes = JSON.parse(sizes);
+        } catch (e) {
+          product.sizes = sizes.split(",").map((sz) => sz.trim()).filter(Boolean);
+        }
+      } else if (Array.isArray(sizes)) {
+        product.sizes = sizes;
+      }
+    }
+    if (status) product.status = status;
+    if (bestSeller !== undefined) product.bestSeller = bestSeller === true || bestSeller === "true";
+
+    // Handle new images if uploaded
+    const newImages = await processUploadedImages(req);
+    if (newImages.length > 0) {
+      product.images = [...product.images, ...newImages];
+      product.image1 = product.images[0]?.url || "";
+      product.image2 = product.images[1]?.url || "";
+      product.image3 = product.images[2]?.url || "";
+      product.image4 = product.images[3]?.url || "";
+    }
+
+    await product.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Product updated successfully.",
+      product,
+    });
+  } catch (error) {
+    console.error("updateProduct error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while updating product." });
+  }
+};
+
+/**
+ * Quick Stock / Inventory Update
+ * Endpoint: PATCH /api/products/:id/stock
+ * Access: Product Owner (Seller) or Admin
+ */
+export const updateProductStock = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { stock } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid product ID format." });
+    }
+
+    const parsedStock = Number(stock);
+    if (stock === undefined || isNaN(parsedStock) || parsedStock < 0) {
+      return res.status(400).json({ success: false, message: "Valid non-negative stock quantity is required." });
+    }
+
+    const product = await Product.findById(id);
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found." });
+    }
+
+    // SERVER-SIDE OWNERSHIP CHECK
+    const isOwner = product.seller.toString() === req.user._id.toString();
+    const isAdmin = req.user.role === "admin";
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: "Access forbidden. You do not own this product.",
+      });
+    }
+
+    product.stock = parsedStock;
+    if (parsedStock === 0 && product.status === "active") {
+      product.status = "out_of_stock";
+    } else if (parsedStock > 0 && product.status === "out_of_stock") {
+      product.status = "active";
+    }
+
+    await product.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Inventory stock updated successfully.",
+      productId: product._id,
+      stock: product.stock,
+      status: product.status,
+    });
+  } catch (error) {
+    console.error("updateProductStock error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while updating stock." });
+  }
+};
+
+/**
+ * Delete Product with Server-Side Ownership Enforcement
+ * Endpoint: DELETE /api/products/:id and POST /api/product/remove/:id
+ * Access: Product Owner (Seller) or Admin
+ */
+export const removeProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid product ID format." });
+    }
+
+    const product = await Product.findById(id);
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found." });
+    }
+
+    // SERVER-SIDE OWNERSHIP CHECK
+    const isOwner = product.seller.toString() === req.user._id.toString();
+    const isAdmin = req.user.role === "admin";
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: "Access forbidden. You do not have permission to delete this product.",
+      });
+    }
+
+    // Cleanup images from Cloudinary
+    if (product.images && product.images.length > 0) {
+      for (const img of product.images) {
+        if (img.public_id && img.public_id !== "placeholder") {
+          await deleteFromCloudinary(img.public_id);
+        }
+      }
+    }
+
+    await Product.findByIdAndDelete(id);
+
+    return res.status(200).json({
+      success: true,
+      message: `Product '${product.name}' was successfully removed.`,
+      product,
+    });
+  } catch (error) {
+    console.error("removeProduct error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while deleting product." });
+  }
+};
+
+/**
+ * Admin: List All Products Platform-Wide
+ * Endpoint: GET /api/admin/products
+ * Access: Admin Only
+ */
+export const adminGetProducts = async (req, res) => {
+  try {
+    const { page, limit, status, search, seller } = req.query;
+    const query = {};
+
+    if (status) query.status = status;
+    if (seller && mongoose.Types.ObjectId.isValid(seller)) query.seller = seller;
+    if (search && search.trim()) {
+      query.name = { $regex: search.trim(), $options: "i" };
+    }
+
+    const pageNum = parseInt(page, 10) || 1;
+    const limitNum = parseInt(limit, 10) || 20;
+    const skip = (pageNum - 1) * limitNum;
+
+    const totalProducts = await Product.countDocuments(query);
+    const products = await Product.find(query)
+      .populate("seller", "name email")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limitNum);
+
+    const totalPages = Math.ceil(totalProducts / limitNum) || 1;
+
+    return res.status(200).json({
+      success: true,
+      total: totalProducts,
+      page: pageNum,
+      limit: limitNum,
+      totalPages,
+      products,
+    });
+  } catch (error) {
+    console.error("adminGetProducts error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while fetching admin products." });
+  }
+};
+
+/**
+ * Admin: Moderate Product Status
+ * Endpoint: PUT /api/admin/products/:id/status
+ * Access: Admin Only
+ */
+export const adminModerateProductStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid product ID format." });
+    }
+
+    const validStatuses = ["active", "draft", "out_of_stock", "archived"];
+    if (!status || !validStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid status. Must be one of: [${validStatuses.join(", ")}]`,
+      });
+    }
+
+    const product = await Product.findByIdAndUpdate(id, { status }, { returnDocument: "after" });
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found." });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Product status updated to '${status}'.`,
+      product,
+    });
+  } catch (error) {
+    console.error("adminModerateProductStatus error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while moderating product status." });
+  }
+};

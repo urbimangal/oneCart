@@ -1,21 +1,19 @@
-import jwt from "jsonwebtoken"
-const adminAuth=async(req,res,next)=>{
-    try {
-        let token=req.cookies.token
-        if(!token){
-            return res.status(400).json({message:"Not Authorized Login Again"})        
-        }
-        let verifyToken=jwt.verify(token,process.env.JWT_SECRET)
-        if(!verifyToken){
-            return res.status(400).json({message:"Not Authorized Login Again, Invalid Token"})   
-        }
-        req.adminEmail=process.env.ADMIN_EMAIL
-        next()        
-    } catch (error) {
-        console.log("adminAuth Error");
-        console.log(error.response?.data);
-        console.log(error);
-        return res.status(500).json({message:`adminAuth error ${error}`});
-    }
-}
-export default adminAuth
+import { authenticate, authorize } from "./authMiddleware.js";
+
+/**
+ * Backward-compatible adminAuth middleware
+ * Fixes critical privilege escalation vulnerability:
+ * Validates JWT, fetches user, and strictly verifies role === 'admin'
+ */
+const adminAuth = (req, res, next) => {
+  authenticate(req, res, (err) => {
+    if (err) return next(err);
+    authorize("admin")(req, res, (roleErr) => {
+      if (roleErr) return next(roleErr);
+      req.adminEmail = req.user.email;
+      next();
+    });
+  });
+};
+
+export default adminAuth;
