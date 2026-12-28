@@ -6,6 +6,7 @@ import SellerProfile from "../model/sellerProfileModel.js";
 import PaymentTransaction from "../model/paymentTransactionModel.js";
 import { createRazorpayOrder } from "../config/razorpay.js";
 import mongoose from "mongoose";
+import { notifyOrderPlacement, notifyOrderStatusUpdate } from "../services/emailService.js";
 
 const MAX_ITEM_QUANTITY = 50;
 
@@ -26,11 +27,6 @@ const isTransactionSupported = () => {
   }
 };
 
-/**
- * Checkout & Multi-Vendor Order Creation with Atomic Inventory Decrements
- * Endpoint: POST /api/orders/checkout and POST /api/orders/cod
- * Access: Authenticated Customer
- */
 export const checkoutOrder = async (req, res) => {
   let session = null;
   let useDbTransactions = false;
@@ -39,7 +35,6 @@ export const checkoutOrder = async (req, res) => {
   try {
     const { shippingAddress, paymentMethod, items } = req.body;
 
-    // Validate shipping address
     if (
       !shippingAddress ||
       !shippingAddress.fullName ||
@@ -55,7 +50,15 @@ export const checkoutOrder = async (req, res) => {
       });
     }
 
-    // Determine items: either from payload or from customer's persistent cartData
+    const allowedPaymentMethods = ["COD", "Razorpay"];
+    const resolvedPaymentMethod = paymentMethod || "COD";
+    if (!allowedPaymentMethods.includes(resolvedPaymentMethod)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid payment method '${paymentMethod}'. Allowed: ${allowedPaymentMethods.join(", ")}.`,
+      });
+    }
+
     const rawItems = [];
     if (items && Array.isArray(items)) {
       if (items.length === 0) {
@@ -92,7 +95,6 @@ export const checkoutOrder = async (req, res) => {
       });
     }
 
-    // STRICT VALIDATION FOR EVERY ITEM: Never silently skip invalid items
     const normalizedItems = [];
     for (const item of rawItems) {
       if (!item.productId || !mongoose.Types.ObjectId.isValid(item.productId)) {
@@ -124,7 +126,6 @@ export const checkoutOrder = async (req, res) => {
       });
     }
 
-    // Start MongoDB session and transaction ONLY when supported by deployment
     if (isTransactionSupported()) {
       try {
         session = await mongoose.startSession();
@@ -139,9 +140,6 @@ export const checkoutOrder = async (req, res) => {
       }
     }
 
-    // ------------------------------------------------------------------
-    // STEP 1: ATOMIC INVENTORY DECREMENT WITH COMPREHENSIVE ROLLBACK
-    // ------------------------------------------------------------------
     for (const item of normalizedItems) {
       const sessionOption = useDbTransactions ? { session } : {};
 
@@ -156,12 +154,10 @@ export const checkoutOrder = async (req, res) => {
       ).populate("seller", "name email status");
 
       if (!updatedProduct) {
-        // Insufficient inventory or product inactive
         if (useDbTransactions && session) {
           await session.abortTransaction();
           await session.endSession();
         } else {
-          // Manual compensating rollback for standalone MongoDB
           for (const reserved of reservedItems) {
             const restored = await Product.findByIdAndUpdate(
               reserved.productId,
@@ -184,7 +180,6 @@ export const checkoutOrder = async (req, res) => {
         });
       }
 
-      // If stock reached zero, update status to out_of_stock
       if (updatedProduct.stock === 0) {
         await Product.findByIdAndUpdate(item.productId, { status: "out_of_stock" }, sessionOption);
         updatedProduct.status = "out_of_stock";
@@ -198,9 +193,6 @@ export const checkoutOrder = async (req, res) => {
       });
     }
 
-    // ------------------------------------------------------------------
-    // STEP 2: GROUP RESERVED ITEMS BY SELLER (ORDER SPLITTING)
-    // ------------------------------------------------------------------
     const sellerGroups = new Map();
     let totalItemsPrice = 0;
 
@@ -214,7 +206,7 @@ export const checkoutOrder = async (req, res) => {
         product: p._id,
         name: p.name,
         image: p.image1 || p.images?.[0]?.url || "https://placehold.co/400",
-        price: p.price, // Live, verified price calculated strictly on the backend
+        price: p.price,
         size: reserved.size,
         quantity: reserved.quantity,
         subtotal: itemSubtotal,
@@ -233,7 +225,6 @@ export const checkoutOrder = async (req, res) => {
       group.subtotal += itemSubtotal;
     }
 
-    // Generate Human-Readable Parent Order Number
     const orderTimestamp = Date.now();
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const parentOrderNumber = `ORD-${orderTimestamp}-${randomSuffix}`;
@@ -252,12 +243,12 @@ export const checkoutOrder = async (req, res) => {
         postalCode: shippingAddress.postalCode.trim(),
         country: shippingAddress.country?.trim() || "India",
       },
-      paymentMethod: paymentMethod || "COD",
+      paymentMethod: resolvedPaymentMethod,
       paymentStatus: "pending",
       itemsPrice: totalItemsPrice,
       shippingPrice: flatShippingFee,
       totalPrice: finalTotalPrice,
-      orderStatus: paymentMethod === "Razorpay" ? "pending" : "processing",
+      orderStatus: resolvedPaymentMethod === "Razorpay" ? "pending" : "processing",
       subOrders: [],
     };
 
@@ -271,9 +262,6 @@ export const checkoutOrder = async (req, res) => {
       parentOrder = await Order.create(parentOrderData);
     }
 
-    // ------------------------------------------------------------------
-    // STEP 3: CREATE SUB-ORDERS FOR EACH SELLER
-    // ------------------------------------------------------------------
     const createdSubOrders = [];
     let sellerIndex = 1;
 
@@ -283,11 +271,10 @@ export const checkoutOrder = async (req, res) => {
         const profile = await SellerProfile.findOne({ user: sellerId });
         if (profile?.storeName) storeName = profile.storeName;
       } catch (err) {
-        // Fallback default storeName
       }
 
       const subOrderNumber = `${parentOrderNumber}-S${sellerIndex++}`;
-      const sellerShipping = sellerIndex === 2 ? flatShippingFee : 0; // Allocate shipping
+      const sellerShipping = sellerIndex === 2 ? flatShippingFee : 0;
 
       const subOrderData = {
         parentOrder: parentOrder._id,
@@ -330,11 +317,9 @@ export const checkoutOrder = async (req, res) => {
       await parentOrder.save();
     }
 
-    // ------------------------------------------------------------------
-    // STEP 4: RAZORPAY PAYMENT PREPARATION (IF SELECTED)
-    // ------------------------------------------------------------------
     let razorpayOrderData = null;
-    if (paymentMethod === "Razorpay") {
+    let paymentInitFailed = false;
+    if (resolvedPaymentMethod === "Razorpay") {
       try {
         const rzpOrder = await createRazorpayOrder({
           amountInINR: finalTotalPrice,
@@ -363,18 +348,16 @@ export const checkoutOrder = async (req, res) => {
 
         razorpayOrderData = {
           id: rzpOrder.id,
-          amount: rzpOrder.amount, // in paise
+          amount: rzpOrder.amount,
           currency: rzpOrder.currency,
           keyId: process.env.RAZORPAY_KEY_ID || "",
         };
       } catch (err) {
+        paymentInitFailed = true;
         console.warn("Could not create Razorpay order during checkout:", err.message);
       }
     }
 
-    // ------------------------------------------------------------------
-    // STEP 5: CLEAR CUSTOMER CART ONLY AFTER ORDER IS COMMITTED
-    // ------------------------------------------------------------------
     const user = await User.findById(req.userId);
     if (user) {
       user.cartData = {};
@@ -382,22 +365,30 @@ export const checkoutOrder = async (req, res) => {
       await user.save();
     }
 
+    const emailItems = reservedItems.map((r) => ({
+      name: r.product.name,
+      size: r.size,
+      quantity: r.quantity,
+      price: r.product.price,
+      subtotal: r.product.price * r.quantity,
+    }));
+    notifyOrderPlacement(parentOrder, req.user || user, emailItems);
+
     return res.status(201).json({
       success: true,
       message: "Order placed successfully and split by vendor.",
       order: parentOrder,
       subOrders: createdSubOrders,
       razorpayOrder: razorpayOrderData,
+      ...(paymentInitFailed ? { paymentInitFailed: true } : {}),
     });
   } catch (error) {
     console.error("checkoutOrder error:", error);
 
-    // Rollback session transaction if active
     if (session && useDbTransactions) {
       await session.abortTransaction().catch(() => {});
       await session.endSession().catch(() => {});
     } else {
-      // Compensating inventory restoration for standalone DB
       for (const reserved of reservedItems) {
         try {
           const restored = await Product.findByIdAndUpdate(
@@ -421,17 +412,12 @@ export const checkoutOrder = async (req, res) => {
   }
 };
 
-/**
- * Customer: View All Orders Placed by Themselves
- * Endpoint: GET /api/orders/my-orders
- * Access: Authenticated Customer
- */
 export const getMyOrders = async (req, res) => {
   try {
     const orders = await Order.find({ customer: req.userId })
       .populate({
         path: "subOrders",
-        populate: { path: "seller", select: "name email" },
+        populate: { path: "seller", select: "name" },
       })
       .sort({ createdAt: -1 });
 
@@ -449,11 +435,6 @@ export const getMyOrders = async (req, res) => {
   }
 };
 
-/**
- * Get Single Parent Order Details
- * Endpoint: GET /api/orders/:id
- * Access: Order Owner (Customer) or Admin
- */
 export const getOrderById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -463,14 +444,13 @@ export const getOrderById = async (req, res) => {
 
     const order = await Order.findById(id).populate({
       path: "subOrders",
-      populate: { path: "seller", select: "name email" },
+      populate: { path: "seller", select: "name" },
     });
 
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found." });
     }
 
-    // Authorization check: Customer can only access their own order
     const isOwner = order.customer.toString() === req.userId.toString();
     const isAdmin = req.user.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -487,11 +467,6 @@ export const getOrderById = async (req, res) => {
   }
 };
 
-/**
- * Customer: Cancel an Order with Inventory Restoration
- * Endpoint: PUT /api/orders/:id/cancel and POST /api/orders/:id/cancel
- * Access: Order Owner (Customer) or Admin
- */
 export const cancelOrder = async (req, res) => {
   try {
     const { id } = req.params;
@@ -516,7 +491,6 @@ export const cancelOrder = async (req, res) => {
       return res.status(400).json({ success: false, message: "Order is already cancelled." });
     }
 
-    // Cancellation rule: Cannot cancel if any vendor has already shipped or delivered
     const hasShippedOrDelivered = order.subOrders.some(
       (sub) => sub.fulfillmentStatus === "shipped" || sub.fulfillmentStatus === "delivered"
     );
@@ -528,26 +502,45 @@ export const cancelOrder = async (req, res) => {
       });
     }
 
-    // Update parent order
-    order.orderStatus = "cancelled";
-    order.cancelledAt = new Date();
-    order.cancellationReason = reason?.trim() || "Cancelled by customer";
-    await order.save();
+    const lockedOrder = await Order.findOneAndUpdate(
+      { _id: id, orderStatus: { $ne: "cancelled" } },
+      {
+        $set: {
+          orderStatus: "cancelled",
+          cancelledAt: new Date(),
+          cancellationReason: reason?.trim() || "Cancelled by customer",
+        },
+      },
+      { returnDocument: "after" }
+    );
 
-    // Update all sub-orders and RESTORE INVENTORY
+    if (!lockedOrder) {
+      return res.status(400).json({ success: false, message: "Order is already cancelled." });
+    }
+
     for (const subOrder of order.subOrders) {
-      subOrder.fulfillmentStatus = "cancelled";
-      subOrder.cancelledAt = new Date();
-      subOrder.cancellationReason = reason?.trim() || "Cancelled by customer";
-      subOrder.statusHistory.push({
-        status: "cancelled",
-        note: `Order cancelled by ${isAdmin ? "administrator" : "customer"}. Reason: ${reason || "Not specified"}`,
-        timestamp: new Date(),
-        updatedBy: req.userId,
-      });
-      await subOrder.save();
+      const updatedSub = await SubOrder.findOneAndUpdate(
+        { _id: subOrder._id, fulfillmentStatus: { $ne: "cancelled" } },
+        {
+          $set: {
+            fulfillmentStatus: "cancelled",
+            cancelledAt: new Date(),
+            cancellationReason: reason?.trim() || "Cancelled by customer",
+          },
+          $push: {
+            statusHistory: {
+              status: "cancelled",
+              note: `Order cancelled by ${isAdmin ? "administrator" : "customer"}. Reason: ${reason || "Not specified"}`,
+              timestamp: new Date(),
+              updatedBy: req.userId,
+            },
+          },
+        },
+        { returnDocument: "after" }
+      );
 
-      // Restoring stock for each item in the cancelled sub-order
+      if (!updatedSub) continue;
+
       for (const item of subOrder.items) {
         const prod = await Product.findByIdAndUpdate(
           item.product,
@@ -560,10 +553,12 @@ export const cancelOrder = async (req, res) => {
       }
     }
 
+    const updatedOrder = await Order.findById(id).populate("subOrders");
+
     return res.status(200).json({
       success: true,
       message: "Order has been cancelled successfully and product inventory has been restored.",
-      order,
+      order: updatedOrder,
     });
   } catch (error) {
     console.error("cancelOrder error:", error);
@@ -571,11 +566,6 @@ export const cancelOrder = async (req, res) => {
   }
 };
 
-/**
- * Seller: View Only Sub-Orders Containing Their Products
- * Endpoint: GET /api/sellers/orders
- * Access: Approved Seller Only
- */
 export const getSellerOrders = async (req, res) => {
   try {
     const { status, page, limit } = req.query;
@@ -585,8 +575,8 @@ export const getSellerOrders = async (req, res) => {
       query.fulfillmentStatus = status;
     }
 
-    const pageNum = parseInt(page, 10) || 1;
-    const limitNum = parseInt(limit, 10) || 20;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
     const skip = (pageNum - 1) * limitNum;
 
     const totalSubOrders = await SubOrder.countDocuments(query);
@@ -611,11 +601,6 @@ export const getSellerOrders = async (req, res) => {
   }
 };
 
-/**
- * Seller: View Specific Sub-Order Details with Strict Ownership Enforcement
- * Endpoint: GET /api/sellers/orders/:id
- * Access: Seller Owner or Admin
- */
 export const getSellerOrderById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -631,7 +616,6 @@ export const getSellerOrderById = async (req, res) => {
       return res.status(404).json({ success: false, message: "Sub-order not found." });
     }
 
-    // STRICT SERVER-SIDE OWNERSHIP ENFORCEMENT
     const isOwner = subOrder.seller.toString() === req.userId.toString();
     const isAdmin = req.user.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -651,11 +635,6 @@ export const getSellerOrderById = async (req, res) => {
   }
 };
 
-/**
- * Seller: Update Fulfillment Status with Allowed State Transitions
- * Endpoint: PUT /api/sellers/orders/:id/status
- * Access: Seller Owner or Admin
- */
 export const updateSubOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
@@ -670,7 +649,6 @@ export const updateSubOrderStatus = async (req, res) => {
       return res.status(404).json({ success: false, message: "Sub-order not found." });
     }
 
-    // STRICT SERVER-SIDE OWNERSHIP ENFORCEMENT
     const isOwner = subOrder.seller.toString() === req.userId.toString();
     const isAdmin = req.user.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -696,20 +674,38 @@ export const updateSubOrderStatus = async (req, res) => {
       });
     }
 
-    // Apply transition
-    subOrder.fulfillmentStatus = status;
+    const updateFields = { fulfillmentStatus: status };
+    if (courierName) updateFields.courierName = courierName.trim();
+    if (trackingNumber) updateFields.trackingNumber = trackingNumber.trim();
+    if (status === "shipped") updateFields.shippedAt = new Date();
+    if (status === "delivered") updateFields.deliveredAt = new Date();
+    if (status === "cancelled") updateFields.cancelledAt = new Date();
 
-    if (courierName) subOrder.courierName = courierName.trim();
-    if (trackingNumber) subOrder.trackingNumber = trackingNumber.trim();
+    const updatedSubOrder = await SubOrder.findOneAndUpdate(
+      { _id: id, fulfillmentStatus: currentStatus },
+      {
+        $set: updateFields,
+        $push: {
+          statusHistory: {
+            status,
+            note: note?.trim() || `Status updated to ${status}`,
+            timestamp: new Date(),
+            updatedBy: req.userId,
+          },
+        },
+      },
+      { returnDocument: "after" }
+    );
 
-    if (status === "shipped") {
-      subOrder.shippedAt = new Date();
-    } else if (status === "delivered") {
-      subOrder.deliveredAt = new Date();
-    } else if (status === "cancelled") {
-      subOrder.cancelledAt = new Date();
-      // Restore stock if vendor cancels
-      for (const item of subOrder.items) {
+    if (!updatedSubOrder) {
+      return res.status(409).json({
+        success: false,
+        message: "Order status was modified concurrently. Please refresh and try again.",
+      });
+    }
+
+    if (status === "cancelled") {
+      for (const item of updatedSubOrder.items) {
         const prod = await Product.findByIdAndUpdate(
           item.product,
           { $inc: { stock: item.quantity } },
@@ -721,35 +717,39 @@ export const updateSubOrderStatus = async (req, res) => {
       }
     }
 
-    subOrder.statusHistory.push({
-      status,
-      note: note?.trim() || `Status updated to ${status}`,
-      timestamp: new Date(),
-      updatedBy: req.userId,
-    });
-
-    await subOrder.save();
-
-    // Check if Parent Order status needs synchronization
-    const parent = await Order.findById(subOrder.parentOrder).populate("subOrders");
+    const parent = await Order.findById(updatedSubOrder.parentOrder).populate("subOrders");
     if (parent && parent.subOrders) {
       const allDelivered = parent.subOrders.every((s) => s.fulfillmentStatus === "delivered");
+      const allCancelled = parent.subOrders.every((s) => s.fulfillmentStatus === "cancelled");
       const anyShipped = parent.subOrders.some(
         (s) => s.fulfillmentStatus === "shipped" || s.fulfillmentStatus === "delivered"
       );
 
       if (allDelivered) {
         parent.orderStatus = "completed";
+      } else if (allCancelled) {
+        parent.orderStatus = "cancelled";
       } else if (anyShipped) {
         parent.orderStatus = "partially_shipped";
       }
       await parent.save();
     }
 
+    if (status === "shipped" || status === "delivered") {
+      const customer = await User.findById(updatedSubOrder.customer);
+      if (customer) {
+        notifyOrderStatusUpdate(updatedSubOrder, customer, status, {
+          courierName: updatedSubOrder.courierName,
+          trackingNumber: updatedSubOrder.trackingNumber,
+          note,
+        });
+      }
+    }
+
     return res.status(200).json({
       success: true,
       message: `Order fulfillment status updated to '${status}'.`,
-      subOrder,
+      subOrder: updatedSubOrder,
     });
   } catch (error) {
     console.error("updateSubOrderStatus error:", error);
@@ -757,11 +757,6 @@ export const updateSubOrderStatus = async (req, res) => {
   }
 };
 
-/**
- * Admin: Platform-Wide Orders Overview
- * Endpoint: GET /api/admin/orders
- * Access: Admin Only
- */
 export const adminGetOrders = async (req, res) => {
   try {
     const { page, limit, status } = req.query;
@@ -769,8 +764,8 @@ export const adminGetOrders = async (req, res) => {
 
     if (status) query.orderStatus = status;
 
-    const pageNum = parseInt(page, 10) || 1;
-    const limitNum = parseInt(limit, 10) || 20;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
     const skip = (pageNum - 1) * limitNum;
 
     const totalOrders = await Order.countDocuments(query);

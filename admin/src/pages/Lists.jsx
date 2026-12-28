@@ -27,7 +27,6 @@ function Lists() {
       if (result.data.success) {
         setList(result.data.products || []);
       } else {
-        // Fallback for legacy list
         setList(Array.isArray(result.data) ? result.data : []);
       }
     } catch (err) {
@@ -82,7 +81,6 @@ function Lists() {
       <div className="flex flex-1 pt-[70px]">
         <Sidebar />
         <main className="flex-1 ml-0 md:ml-[18%] p-6 md:p-10 max-w-7xl">
-          {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-gray-800 gap-4">
             <div>
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white flex items-center gap-3">
@@ -104,7 +102,6 @@ function Lists() {
             </button>
           </div>
 
-          {/* Controls: Search and Status Filters */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 my-6">
             <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-md">
               <input
@@ -140,7 +137,6 @@ function Lists() {
             </div>
           )}
 
-          {/* Products List */}
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20">
               <div className="w-10 h-10 border-4 border-teal-500 border-t-transparent rounded-full animate-spin"></div>
@@ -159,7 +155,6 @@ function Lists() {
                   key={item._id}
                   className="bg-[#121f22]/90 border border-gray-800 rounded-2xl p-4 md:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-gray-700 transition-all shadow-lg"
                 >
-                  {/* Product Info */}
                   <div className="flex items-center gap-4 min-w-0 flex-1">
                     <img
                       src={item.image1 || item.images?.[0]?.url || "https://placehold.co/100"}
@@ -184,7 +179,6 @@ function Lists() {
                     </div>
                   </div>
 
-                  {/* Moderation Controls */}
                   <div className="flex items-center gap-3 self-end md:self-auto">
                     <div className="flex flex-col items-end gap-1">
                       <label className="text-[10px] uppercase font-bold text-gray-500">Moderation Status</label>

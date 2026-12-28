@@ -2,15 +2,10 @@ import jwt from "jsonwebtoken";
 import User from "../model/userModel.js";
 import SellerProfile from "../model/sellerProfileModel.js";
 
-/**
- * Authentication middleware:
- * Validates JWT from cookie or Authorization header and attaches the authenticated user to req.user
- */
 export const authenticate = async (req, res, next) => {
   try {
     let token = req.cookies?.token;
 
-    // Check Authorization header fallback: 'Bearer <token>'
     if (!token && req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
       token = req.headers.authorization.split(" ")[1];
     }
@@ -38,12 +33,10 @@ export const authenticate = async (req, res, next) => {
       });
     }
 
-    // Resolve user from token
     let user;
     if (decoded.userId) {
       user = await User.findById(decoded.userId).select("-password");
     } else if (decoded.email) {
-      // Legacy admin token fallback
       user = await User.findOne({ email: decoded.email.toLowerCase() }).select("-password");
     }
 
@@ -61,7 +54,6 @@ export const authenticate = async (req, res, next) => {
       });
     }
 
-    // Attach user and userId to request object
     req.user = user;
     req.userId = user._id;
     next();
@@ -74,11 +66,6 @@ export const authenticate = async (req, res, next) => {
   }
 };
 
-/**
- * Role-based authorization middleware:
- * Ensures the authenticated user possesses at least one of the specified roles.
- * @param  {...string} allowedRoles - e.g. "admin", "seller", "customer"
- */
 export const authorize = (...allowedRoles) => {
   return (req, res, next) => {
     if (!req.user) {
@@ -99,11 +86,6 @@ export const authorize = (...allowedRoles) => {
   };
 };
 
-/**
- * Seller approval verification middleware:
- * Ensures the user has an approved seller profile in the database.
- * Blocks pending, rejected, or suspended sellers from accessing seller endpoints.
- */
 export const verifyApprovedSeller = async (req, res, next) => {
   try {
     if (!req.user) {
@@ -113,7 +95,6 @@ export const verifyApprovedSeller = async (req, res, next) => {
       });
     }
 
-    // Admin can bypass seller verification for administrative inspection if needed
     if (req.user.role === "admin") {
       return next();
     }
@@ -155,7 +136,6 @@ export const verifyApprovedSeller = async (req, res, next) => {
       });
     }
 
-    // Attach verified seller profile to request
     req.sellerProfile = sellerProfile;
     next();
   } catch (error) {

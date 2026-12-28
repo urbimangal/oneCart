@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
+import crypto from "crypto";
 import Order from "../model/orderModel.js";
 import SubOrder from "../model/subOrderModel.js";
+import User from "../model/userModel.js";
 import PaymentTransaction from "../model/paymentTransactionModel.js";
 import WebhookEvent from "../model/webhookEventModel.js";
 import {
@@ -8,15 +10,8 @@ import {
   verifyPaymentSignature,
   verifyWebhookSignature,
 } from "../config/razorpay.js";
+import { notifyPaymentConfirmation } from "../services/emailService.js";
 
-/**
- * Customer: Create Razorpay Payment Order for an existing Order
- * Endpoint: POST /api/payments/create-order
- * Access: Authenticated Customer (Order Owner)
- * 
- * SECURITY GUARANTEE: Never trusts client-submitted amount.
- * The amount charged is strictly derived from order.totalPrice in MongoDB.
- */
 export const createPaymentOrder = async (req, res) => {
   try {
     const { orderId } = req.body;
@@ -36,7 +31,6 @@ export const createPaymentOrder = async (req, res) => {
       });
     }
 
-    // Ownership check: Only order owner or admin can initiate payment
     const isOwner = order.customer.toString() === req.userId.toString();
     const isAdmin = req.user?.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -60,7 +54,6 @@ export const createPaymentOrder = async (req, res) => {
       });
     }
 
-    // Server-side authority: strictly use order.totalPrice
     const amountInINR = order.totalPrice;
     const rzpOrder = await createRazorpayOrder({
       amountInINR,
@@ -72,12 +65,10 @@ export const createPaymentOrder = async (req, res) => {
       },
     });
 
-    // Update parent order with Razorpay Order ID
     order.razorpayOrderId = rzpOrder.id;
     order.paymentMethod = "Razorpay";
     await order.save();
 
-    // Create payment transaction audit record
     await PaymentTransaction.create({
       order: order._id,
       customer: order.customer,
@@ -95,7 +86,7 @@ export const createPaymentOrder = async (req, res) => {
       success: true,
       message: "Razorpay payment order created successfully.",
       razorpayOrderId: rzpOrder.id,
-      amount: rzpOrder.amount, // in paise
+      amount: rzpOrder.amount,
       amountInINR,
       currency: rzpOrder.currency,
       keyId: process.env.RAZORPAY_KEY_ID || "",
@@ -114,15 +105,6 @@ export const createPaymentOrder = async (req, res) => {
   }
 };
 
-/**
- * Customer: Verify Payment Signature after Client Checkout
- * Endpoint: POST /api/payments/verify-signature
- * Access: Authenticated Customer (Order Owner)
- * 
- * Verifies HMAC-SHA256(order_id + "|" + payment_id, secret).
- * Fails closed if secrets are missing.
- * Prevents mismatched order verification and ensures repeated calls remain consistent.
- */
 export const verifyPaymentSignatureHandler = async (req, res) => {
   try {
     const { orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
@@ -149,7 +131,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       });
     }
 
-    // Ownership check
     const isOwner = order.customer.toString() === req.userId.toString();
     const isAdmin = req.user?.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -166,7 +147,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       });
     }
 
-    // Idempotent: If already paid, return consistent success without modifying data
     if (order.paymentStatus === "paid") {
       return res.status(200).json({
         success: true,
@@ -175,7 +155,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       });
     }
 
-    // Integrity check: Ensure razorpayOrderId matches this specific order's recorded session
     if (!order.razorpayOrderId || order.razorpayOrderId !== razorpayOrderId) {
       return res.status(400).json({
         success: false,
@@ -183,7 +162,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       });
     }
 
-    // Fail closed if Razorpay secret is missing
     if (!process.env.RAZORPAY_KEY_SECRET && process.env.NODE_ENV !== "test" && process.env.ALLOW_PAYMENT_SIMULATION !== "true") {
       return res.status(500).json({
         success: false,
@@ -191,7 +169,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       });
     }
 
-    // Verify Cryptographic Signature
     const isValidSignature = verifyPaymentSignature({
       razorpayOrderId,
       razorpayPaymentId,
@@ -199,7 +176,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
     });
 
     if (!isValidSignature) {
-      // Record failed transaction attempt
       await PaymentTransaction.findOneAndUpdate(
         { razorpayOrderId },
         {
@@ -221,9 +197,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       });
     }
 
-    // -------------------------------------------------------------
-    // SIGNATURE VERIFIED: UPDATE ORDER AND SUB-ORDERS CONSISTENTLY
-    // -------------------------------------------------------------
     const paidAt = new Date();
     order.paymentStatus = "paid";
     order.paymentMethod = "Razorpay";
@@ -235,14 +208,12 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
     };
     order.paymentFailureReason = "";
 
-    // If order was pending payment, move to processing
     if (order.orderStatus === "pending") {
       order.orderStatus = "processing";
     }
 
     await order.save();
 
-    // Synchronize vendor sub-orders
     if (order.subOrders && order.subOrders.length > 0) {
       for (const subOrder of order.subOrders) {
         if (subOrder.fulfillmentStatus === "pending") {
@@ -258,16 +229,29 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
       }
     }
 
-    // Update audit transaction record
     await PaymentTransaction.findOneAndUpdate(
       { razorpayOrderId },
       {
-        status: "captured",
-        razorpayPaymentId,
-        razorpaySignature,
+        $set: {
+          status: "captured",
+          razorpayPaymentId,
+          razorpaySignature,
+        },
+        $setOnInsert: {
+          order: order._id,
+          customer: order.customer,
+          paymentGateway: "razorpay",
+          amount: order.totalPrice,
+          currency: "INR",
+        },
       },
       { upsert: true, returnDocument: "after" }
     );
+
+    const payingCustomer = await User.findById(order.customer);
+    if (payingCustomer) {
+      notifyPaymentConfirmation(order, payingCustomer, { transactionId: razorpayPaymentId });
+    }
 
     return res.status(200).json({
       success: true,
@@ -283,14 +267,6 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
   }
 };
 
-/**
- * Webhook Handler: Razorpay Webhook Event Dispatcher
- * Endpoint: POST /api/payments/webhook
- * Access: Public (Dispatched by Razorpay Webhook Service)
- * 
- * Verifies webhook HMAC-SHA256 signature using exact rawBody.
- * Implements safe idempotency and allows failed processing to be retried.
- */
 export const handleRazorpayWebhook = async (req, res) => {
   let webhookRecord = null;
   try {
@@ -310,7 +286,6 @@ export const handleRazorpayWebhook = async (req, res) => {
       });
     }
 
-    // Raw body verification
     const rawBody = req.rawBody || JSON.stringify(req.body);
     const isValidSignature = verifyWebhookSignature({
       rawBody,
@@ -332,16 +307,13 @@ export const handleRazorpayWebhook = async (req, res) => {
       });
     }
 
-    // Determine unique event ID for idempotency
+    const bodyHash = crypto.createHash("sha256").update(String(rawBody)).digest("hex").slice(0, 24);
     const eventId =
       req.headers["x-razorpay-event-id"] ||
       req.body.event_id ||
       req.body.id ||
-      `${event}_${payload?.payment?.entity?.id || payload?.order?.entity?.id || Date.now()}`;
+      `${event}_${payload?.payment?.entity?.id || payload?.order?.entity?.id || bodyHash}`;
 
-    // -------------------------------------------------------------
-    // IDEMPOTENCY CHECK & EVENT RECORDING
-    // -------------------------------------------------------------
     webhookRecord = await WebhookEvent.findOne({ eventId });
 
     if (webhookRecord) {
@@ -352,12 +324,10 @@ export const handleRazorpayWebhook = async (req, res) => {
           eventId,
         });
       }
-      // If previous processing failed, increment attempts and retry
       webhookRecord.attempts += 1;
       webhookRecord.status = "processing";
       await webhookRecord.save();
     } else {
-      // Record initial event as processing (NOT yet processed)
       try {
         webhookRecord = await WebhookEvent.create({
           eventId,
@@ -381,16 +351,15 @@ export const handleRazorpayWebhook = async (req, res) => {
       }
     }
 
-    // -------------------------------------------------------------
-    // BUSINESS OPERATIONS: PROCESS WEBHOOK EVENTS
-    // -------------------------------------------------------------
     const paymentEntity = payload?.payment?.entity;
     const rzpOrderId = paymentEntity?.order_id || payload?.order?.entity?.id;
 
     if (event === "payment.captured" || event === "order.paid") {
       if (rzpOrderId) {
         const order = await Order.findOne({ razorpayOrderId: rzpOrderId }).populate("subOrders");
-        if (order) {
+        if (order && order.orderStatus === "cancelled") {
+          console.warn(`Received ${event} webhook for cancelled order ${order.orderNumber} (${rzpOrderId}). Manual refund review required.`);
+        } else if (order) {
           if (order.paymentStatus !== "paid") {
             const paidAt = new Date();
             order.paymentStatus = "paid";
@@ -406,7 +375,6 @@ export const handleRazorpayWebhook = async (req, res) => {
             order.paymentFailureReason = "";
             await order.save();
 
-            // Synchronize sub-orders
             if (order.subOrders && order.subOrders.length > 0) {
               for (const subOrder of order.subOrders) {
                 if (subOrder.fulfillmentStatus === "pending") {
@@ -421,19 +389,32 @@ export const handleRazorpayWebhook = async (req, res) => {
               }
             }
 
-            // Record transaction
             await PaymentTransaction.findOneAndUpdate(
               { razorpayOrderId: rzpOrderId },
               {
-                status: "captured",
-                razorpayPaymentId: paymentEntity?.id || "",
-                method: paymentEntity?.method || "",
-                bank: paymentEntity?.bank || "",
-                wallet: paymentEntity?.wallet || "",
-                vpa: paymentEntity?.vpa || "",
+                $set: {
+                  status: "captured",
+                  razorpayPaymentId: paymentEntity?.id || "",
+                  method: paymentEntity?.method || "",
+                  bank: paymentEntity?.bank || "",
+                  wallet: paymentEntity?.wallet || "",
+                  vpa: paymentEntity?.vpa || "",
+                },
+                $setOnInsert: {
+                  order: order._id,
+                  customer: order.customer,
+                  paymentGateway: "razorpay",
+                  amount: order.totalPrice,
+                  currency: "INR",
+                },
               },
               { upsert: true }
             );
+
+            const payingCustomer = await User.findById(order.customer);
+            if (payingCustomer) {
+              notifyPaymentConfirmation(order, payingCustomer, { transactionId: paymentEntity?.id });
+            }
           }
         }
       }
@@ -452,10 +433,19 @@ export const handleRazorpayWebhook = async (req, res) => {
           await PaymentTransaction.findOneAndUpdate(
             { razorpayOrderId: rzpOrderId },
             {
-              status: "failed",
-              razorpayPaymentId: paymentEntity?.id || "",
-              errorCode: paymentEntity?.error_code || "",
-              errorDescription: reason,
+              $set: {
+                status: "failed",
+                razorpayPaymentId: paymentEntity?.id || "",
+                errorCode: paymentEntity?.error_code || "",
+                errorDescription: reason,
+              },
+              $setOnInsert: {
+                order: order._id,
+                customer: order.customer,
+                paymentGateway: "razorpay",
+                amount: order.totalPrice,
+                currency: "INR",
+              },
             },
             { upsert: true }
           );
@@ -463,9 +453,6 @@ export const handleRazorpayWebhook = async (req, res) => {
       }
     }
 
-    // -------------------------------------------------------------
-    // MARK COMPLETED ONLY AFTER OPERATIONS SUCCEED
-    // -------------------------------------------------------------
     webhookRecord.status = "processed";
     webhookRecord.processed = true;
     webhookRecord.processedAt = new Date();
@@ -480,7 +467,6 @@ export const handleRazorpayWebhook = async (req, res) => {
     });
   } catch (error) {
     console.error("handleRazorpayWebhook error:", error);
-    // If we have a webhook record, record failure so it can be retried safely
     if (webhookRecord) {
       webhookRecord.status = "failed";
       webhookRecord.processed = false;
@@ -494,11 +480,6 @@ export const handleRazorpayWebhook = async (req, res) => {
   }
 };
 
-/**
- * Customer / Admin: Get Payment Status and Audit Trail for an Order
- * Endpoint: GET /api/payments/status/:orderId
- * Access: Order Owner (Customer) or Admin
- */
 export const getPaymentStatus = async (req, res) => {
   try {
     const { orderId } = req.params;
@@ -521,7 +502,6 @@ export const getPaymentStatus = async (req, res) => {
       });
     }
 
-    // Ownership check
     const isOwner = order.customer.toString() === req.userId.toString();
     const isAdmin = req.user?.role === "admin";
     if (!isOwner && !isAdmin) {

@@ -1,25 +1,12 @@
-/**
- * ONECART PHASE 6: AUDIT REPAIRS & SECURITY TEST SUITE
- * 
- * Verifies all security fixes, backend reliability, and admin controls:
- * 1. Google Auth cryptographic token verification & privilege escalation prevention
- * 2. Admin login protection (no customer promotion, status validation, safe bootstrap)
- * 3. Checkout input validation (bad IDs, floats, negative quantities, max quantity cap)
- * 4. Razorpay security & fail closed on missing secrets
- * 5. Webhook state lifecycle, retry tracking & idempotency
- * 6. Admin vendor management (approval, rejection with reason, suspension)
- * 7. Admin product moderation (status transitions)
- */
-
 import http from "http";
 import mongoose from "mongoose";
-import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { fileURLToPath } from "url";
+import { startTestMongod, stopTestMongod } from "./testHelper.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -27,7 +14,6 @@ const TEST_PORT = 6010;
 const TEST_DB_PORT = 27023;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const MONGODB_URI = `mongodb://127.0.0.1:${TEST_DB_PORT}/onecart_phase6_test`;
-const tempDbPath = path.join(os.tmpdir(), `onecart_phase6_${Date.now()}`);
 
 const TEST_KEY_SECRET = "repair_audit_razorpay_secret_998877";
 const TEST_WEBHOOK_SECRET = "repair_audit_webhook_secret_998877";
@@ -43,7 +29,6 @@ process.env.RAZORPAY_KEY_ID = "rzp_test_audit_repair_123";
 process.env.RAZORPAY_KEY_SECRET = TEST_KEY_SECRET;
 process.env.RAZORPAY_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
 
-let mongodProc = null;
 let server = null;
 let passedCount = 0;
 let failedCount = 0;
@@ -59,54 +44,12 @@ function assert(condition, message) {
   }
 }
 
-async function startLocalMongo() {
-  fs.mkdirSync(tempDbPath, { recursive: true });
-  const mongodPath = "C:\\Program Files\\MongoDB\\Server\\8.0\\bin\\mongod.exe";
-  console.log(`Starting local isolated MongoDB instance on port ${TEST_DB_PORT}...`);
-
-  await new Promise((resolve, reject) => {
-    mongodProc = spawn(mongodPath, [
-      "--dbpath",
-      tempDbPath,
-      "--port",
-      String(TEST_DB_PORT),
-      "--bind_ip",
-      "127.0.0.1",
-    ]);
-
-    let started = false;
-    mongodProc.stdout.on("data", (data) => {
-      const msg = data.toString();
-      if (msg.includes("Waiting for connections") && !started) {
-        started = true;
-        console.log("Local MongoDB started and ready for Phase 6 tests.\n");
-        resolve();
-      }
-    });
-
-    mongodProc.on("error", (err) => {
-      console.error("Failed to spawn local mongod:", err);
-      reject(err);
-    });
-
-    setTimeout(() => {
-      if (!started) {
-        started = true;
-        resolve();
-      }
-    }, 4000);
-  });
-
-  await mongoose.connect(MONGODB_URI);
-}
-
 async function runTests() {
-  console.log("==================================================");
-  console.log("   ONECART PHASE 6: AUDIT REPAIRS & SECURITY TEST ");
-  console.log("==================================================\n");
+  console.log("Onecart Phase 6: Audit Repairs & Security Test\n");
 
   try {
-    await startLocalMongo();
+    await startTestMongod(TEST_DB_PORT);
+    await mongoose.connect(MONGODB_URI);
 
     const User = (await import("../model/userModel.js")).default;
     const Product = (await import("../model/productModel.js")).default;
@@ -122,12 +65,8 @@ async function runTests() {
     await new Promise((resolve) => server.listen(TEST_PORT, resolve));
     console.log(`Test API server running at ${BASE_URL}\n`);
 
-    // ----------------------------------------------------------------------
-    // TEST 1: Google Authentication with Firebase ID Token Verification
-    // ----------------------------------------------------------------------
     console.log("TEST 1: Google Auth Cryptographic Token Verification");
 
-    // Attempting Google login with missing token
     const noTokenRes = await fetch(`${BASE_URL}/api/auth/googleLogin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -135,7 +74,6 @@ async function runTests() {
     });
     assert(noTokenRes.status === 400, `Missing token rejected with 400 (got ${noTokenRes.status})`);
 
-    // Attempting Google login with invalid token
     const badTokenRes = await fetch(`${BASE_URL}/api/auth/googleLogin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -143,7 +81,6 @@ async function runTests() {
     });
     assert(badTokenRes.status === 401, `Invalid token rejected with 401 (got ${badTokenRes.status})`);
 
-    // Valid verified test token
     const validGoogleToken = "mock_firebase_token_for_googleuser1";
     const googleLoginRes = await fetch(`${BASE_URL}/api/auth/googleLogin`, {
       method: "POST",
@@ -156,12 +93,8 @@ async function runTests() {
     assert(googleData.user.email === "googleuser1@test.com", "Verified email accurately populated");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 2: Admin Login Security & Privilege Escalation Protection
-    // ----------------------------------------------------------------------
     console.log("TEST 2: Admin Login Security & Privilege Escalation Protection");
 
-    // Case A: Create a customer whose email happens to match ADMIN_EMAIL
     const customerWithAdminEmail = await User.create({
       name: "Sneaky Customer",
       email: "superadmin@onecart.com",
@@ -170,7 +103,6 @@ async function runTests() {
       status: "active",
     });
 
-    // Trying to log into admin endpoint with this account
     const promoteAttemptRes = await fetch(`${BASE_URL}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -182,7 +114,6 @@ async function runTests() {
     const promoteData = await promoteAttemptRes.json();
     assert(promoteData.user.role === "customer", `Customer account remains 'customer' on login (got ${promoteData.user.role})`);
 
-    // Admin login attempt with wrong password
     const wrongAdminPassRes = await fetch(`${BASE_URL}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -193,7 +124,6 @@ async function runTests() {
     });
     assert(wrongAdminPassRes.status === 401, `Invalid admin credentials rejected with 401 (got ${wrongAdminPassRes.status})`);
 
-    // Clean up test customer and test legitimate Admin Bootstrap
     await User.deleteOne({ _id: customerWithAdminEmail._id });
 
     const adminLoginRes = await fetch(`${BASE_URL}/api/auth/adminLogin`, {
@@ -210,12 +140,8 @@ async function runTests() {
     const adminToken = adminData.token;
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 3: Checkout Input Validation & Limits
-    // ----------------------------------------------------------------------
     console.log("TEST 3: Checkout Strict Validation (Bad IDs, Floats, Max Limits)");
 
-    // Create a customer, seller, and product
     const customerUser = await User.create({
       name: "Audit Customer",
       email: "audit_cust@onecart.com",
@@ -270,7 +196,6 @@ async function runTests() {
       postalCode: "560002",
     };
 
-    // 3a. Invalid product ID format
     const badIdRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -282,7 +207,6 @@ async function runTests() {
     });
     assert(badIdRes.status === 400, `Malformed product ID rejected with 400 (got ${badIdRes.status})`);
 
-    // 3b. Floating point quantity (e.g. 2.5)
     const floatQtyRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -294,7 +218,6 @@ async function runTests() {
     });
     assert(floatQtyRes.status === 400, `Fractional/float quantity rejected with 400 (got ${floatQtyRes.status})`);
 
-    // 3c. Negative or zero quantity
     const zeroQtyRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -306,7 +229,6 @@ async function runTests() {
     });
     assert(zeroQtyRes.status === 400, `Zero quantity rejected with 400 (got ${zeroQtyRes.status})`);
 
-    // 3d. Quantity exceeding maximum limit (51 units)
     const maxQtyRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -318,19 +240,17 @@ async function runTests() {
     });
     assert(maxQtyRes.status === 400, `Quantity exceeding max 50 rejected with 400 (got ${maxQtyRes.status})`);
 
-    // 3e. Incomplete shipping address
     const badAddressRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
       body: JSON.stringify({
-        shippingAddress: { fullName: "Audit Customer" }, // missing phone, street, city
+        shippingAddress: { fullName: "Audit Customer" },
         paymentMethod: "COD",
         items: [{ productId: product._id.toString(), quantity: 1 }],
       }),
     });
     assert(badAddressRes.status === 400, `Incomplete shipping address rejected with 400 (got ${badAddressRes.status})`);
 
-    // 3f. Valid checkout
     const validCheckoutRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -347,12 +267,8 @@ async function runTests() {
     assert(createdParentOrder.totalPrice === 5040, `Total price with shipping: 5040 (got ${createdParentOrder.totalPrice})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 4: Razorpay Security (Mismatched IDs, Fail Closed on Bad Secrets)
-    // ----------------------------------------------------------------------
     console.log("TEST 4: Razorpay Payment Signature Security & Verification");
 
-    // Verification with mismatched Razorpay Order ID
     const mismatchRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -365,7 +281,6 @@ async function runTests() {
     });
     assert(mismatchRes.status === 400, `Mismatched razorpayOrderId rejected with 400 (got ${mismatchRes.status})`);
 
-    // Forged signature on correct Razorpay Order ID
     const forgedSigRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -378,7 +293,6 @@ async function runTests() {
     });
     assert(forgedSigRes.status === 400, `Forged signature rejected with 400 (got ${forgedSigRes.status})`);
 
-    // Legitimate signature verification
     const rzpOrderId = createdParentOrder.razorpayOrderId;
     const rzpPaymentId = "pay_test_real_778899";
     const validSig = crypto
@@ -401,7 +315,6 @@ async function runTests() {
     assert(verifiedOrder.paymentStatus === "paid", "Order paymentStatus updated to 'paid'");
     assert(verifiedOrder.orderStatus === "processing", "Order orderStatus transitioned to 'processing'");
 
-    // Replay attack: repeated verification returns 200 without modifying state
     const replayRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -415,9 +328,6 @@ async function runTests() {
     assert(replayRes.status === 200, `Replayed verification returns 200 idempotent (got ${replayRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 5: Webhook Event State Lifecycle & Retry Capabilities
-    // ----------------------------------------------------------------------
     console.log("TEST 5: Webhook State Lifecycle, Idempotency & Retry Capability");
 
     const webhookEventId = `evt_audit_repair_${Date.now()}`;
@@ -457,7 +367,6 @@ async function runTests() {
     assert(storedEvent.status === "processed", `Event status marked 'processed' only after completion (got ${storedEvent.status})`);
     assert(storedEvent.processed === true, "Event processed flag is true");
 
-    // Test duplicate delivery returns 200 idempotent
     const duplicateWhRes = await fetch(`${BASE_URL}/api/payments/webhook`, {
       method: "POST",
       headers: {
@@ -472,12 +381,8 @@ async function runTests() {
     assert(dupWhJson.message.includes("idempotent"), "Duplicate webhook identified as idempotent");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 6: Admin Vendor Management & Moderation
-    // ----------------------------------------------------------------------
     console.log("TEST 6: Admin Vendor Management & Product Moderation");
 
-    // Submit a new seller application
     const newApplicant = await User.create({
       name: "New Applicant",
       email: "applicant@onecart.com",
@@ -506,7 +411,6 @@ async function runTests() {
     assert(applyRes.status === 201, `Seller application created with 201 (got ${applyRes.status})`);
     const newAppProfile = (await applyRes.json()).application;
 
-    // Admin rejects application with reason
     const rejectRes = await fetch(`${BASE_URL}/api/admin/sellers/${newAppProfile._id}/reject`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
@@ -517,7 +421,6 @@ async function runTests() {
     assert(rejectedProfile.status === "rejected", "Application status updated to 'rejected'");
     assert(rejectedProfile.rejectionReason.includes("Tax documentation"), "Rejection reason recorded");
 
-    // Admin approves seller
     const approveRes = await fetch(`${BASE_URL}/api/admin/sellers/${newAppProfile._id}/approve`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
@@ -526,7 +429,6 @@ async function runTests() {
     const approvedProfile = await SellerProfile.findById(newAppProfile._id);
     assert(approvedProfile.status === "approved", "Application status updated to 'approved'");
 
-    // Admin suspends seller
     const suspendRes = await fetch(`${BASE_URL}/api/admin/sellers/${newAppProfile._id}/suspend`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
@@ -535,7 +437,6 @@ async function runTests() {
     const suspendedProfile = await SellerProfile.findById(newAppProfile._id);
     assert(suspendedProfile.status === "suspended", "Application status updated to 'suspended'");
 
-    // Admin moderates product status (active -> archived)
     const modRes = await fetch(`${BASE_URL}/api/admin/products/${product._id}/status`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
@@ -546,9 +447,7 @@ async function runTests() {
     assert(archivedProduct.status === "archived", "Product status updated to 'archived'");
     console.log("");
 
-    console.log("==================================================");
     console.log(`PHASE 6 AUDIT TEST SUMMARY: ${passedCount} PASSED, ${failedCount} FAILED`);
-    console.log("==================================================\n");
   } catch (err) {
     console.error("\nPHASE 6 TEST RUN ABORTED DUE TO ERROR:\n", err);
     process.exitCode = 1;
@@ -558,14 +457,9 @@ async function runTests() {
       server.close();
     }
     await mongoose.disconnect();
-    if (mongodProc) {
-      console.log("Stopping local MongoDB instance...");
-      mongodProc.kill();
-    }
-    try {
-      fs.rmSync(tempDbPath, { recursive: true, force: true });
-    } catch (_e) {}
+    await stopTestMongod();
     console.log("Teardown complete.");
+    process.exit(failedCount > 0 ? 1 : 0);
   }
 }
 

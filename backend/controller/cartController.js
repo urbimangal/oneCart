@@ -3,11 +3,9 @@ import Product from "../model/productModel.js";
 import SellerProfile from "../model/sellerProfileModel.js";
 import mongoose from "mongoose";
 
-/**
- * Add Item to Cart
- * Endpoint: POST /api/cart/add and POST /api/cart/items
- * Access: Authenticated Customer
- */
+const MAX_CART_QTY = 50;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export const addToCart = async (req, res) => {
   try {
     const { itemId, size } = req.body;
@@ -30,6 +28,9 @@ export const addToCart = async (req, res) => {
     }
 
     const selectedSize = size ? String(size).trim() : "Standard";
+    if (FORBIDDEN_KEYS.has(selectedSize)) {
+      return res.status(400).json({ success: false, message: "Invalid size value." });
+    }
 
     const user = await User.findById(req.userId);
     if (!user) {
@@ -43,7 +44,6 @@ export const addToCart = async (req, res) => {
       currentQty = cartData[itemId][selectedSize];
     }
 
-    // Backend Inventory Validation: Never allow adding beyond available stock
     if (currentQty + 1 > product.stock) {
       return res.status(400).json({
         success: false,
@@ -72,11 +72,6 @@ export const addToCart = async (req, res) => {
   }
 };
 
-/**
- * Update Cart Item Quantity
- * Endpoint: POST /api/cart/update and PUT /api/cart/items
- * Access: Authenticated Customer
- */
 export const updateCart = async (req, res) => {
   try {
     const { itemId, size, quantity } = req.body;
@@ -86,10 +81,20 @@ export const updateCart = async (req, res) => {
     }
 
     const selectedSize = size ? String(size).trim() : "Standard";
+    if (FORBIDDEN_KEYS.has(selectedSize)) {
+      return res.status(400).json({ success: false, message: "Invalid size value." });
+    }
     const qty = Number(quantity);
 
-    if (isNaN(qty)) {
-      return res.status(400).json({ success: false, message: "Quantity must be a valid number." });
+    if (!Number.isInteger(qty)) {
+      return res.status(400).json({ success: false, message: "Quantity must be a valid integer." });
+    }
+
+    if (qty > MAX_CART_QTY) {
+      return res.status(400).json({
+        success: false,
+        message: `Quantity cannot exceed ${MAX_CART_QTY} units per item.`,
+      });
     }
 
     const user = await User.findById(req.userId);
@@ -100,7 +105,6 @@ export const updateCart = async (req, res) => {
     const cartData = user.cartData || {};
 
     if (qty <= 0) {
-      // Remove item if quantity is zero or negative
       if (cartData[itemId]) {
         delete cartData[itemId][selectedSize];
         if (Object.keys(cartData[itemId]).length === 0) {
@@ -108,7 +112,6 @@ export const updateCart = async (req, res) => {
         }
       }
     } else {
-      // Validate requested quantity against live stock in DB
       const product = await Product.findById(itemId);
       if (!product) {
         return res.status(404).json({ success: false, message: "Product not found." });
@@ -143,11 +146,6 @@ export const updateCart = async (req, res) => {
   }
 };
 
-/**
- * Get User Cart (Raw Object for ShopContext backward compatibility)
- * Endpoint: POST /api/cart/get and GET /api/cart/raw
- * Access: Authenticated Customer
- */
 export const getUserCart = async (req, res) => {
   try {
     const user = await User.findById(req.userId);
@@ -161,11 +159,6 @@ export const getUserCart = async (req, res) => {
   }
 };
 
-/**
- * Get Detailed Multi-Vendor Cart with Live Prices & Stock Validation
- * Endpoint: GET /api/cart and GET /api/cart/details
- * Access: Authenticated Customer
- */
 export const getCartDetails = async (req, res) => {
   try {
     const user = await User.findById(req.userId);
@@ -205,7 +198,7 @@ export const getCartDetails = async (req, res) => {
           productId: product._id,
           name: product.name,
           image: product.image1 || product.images?.[0]?.url || "",
-          price: product.price, // Authenticated live database price
+          price: product.price,
           size,
           quantity,
           subtotal: itemSubtotal,
@@ -220,7 +213,6 @@ export const getCartDetails = async (req, res) => {
 
         items.push(cartItem);
 
-        // Grouping key by seller
         const sellerKey = product.seller?._id?.toString() || "unknown";
         if (!sellersMap.has(sellerKey)) {
           sellersMap.set(sellerKey, {
@@ -255,11 +247,6 @@ export const getCartDetails = async (req, res) => {
   }
 };
 
-/**
- * Clear Customer Cart
- * Endpoint: DELETE /api/cart
- * Access: Authenticated Customer
- */
 export const clearCart = async (req, res) => {
   try {
     const user = await User.findById(req.userId);

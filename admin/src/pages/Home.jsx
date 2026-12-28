@@ -3,7 +3,7 @@ import Nav from "../component/Nav";
 import Sidebar from "../component/Sidebar";
 import axios from "axios";
 import { AuthDataContext } from "../context/authContext";
-import { FaRupeeSign, FaShoppingBag, FaStore, FaUsers, FaExclamationTriangle, FaCheckCircle, FaTimesCircle, FaBoxes } from "react-icons/fa";
+import { FaRupeeSign, FaShoppingBag, FaStore, FaExclamationTriangle, FaCheckCircle, FaBoxes } from "react-icons/fa";
 import { MdTrendingUp, MdPendingActions, MdRefresh } from "react-icons/md";
 
 function Home() {
@@ -74,7 +74,6 @@ function Home() {
       <div className="flex flex-1 pt-[70px]">
         <Sidebar />
         <main className="flex-1 ml-0 md:ml-[18%] p-6 md:p-10 max-w-7xl">
-          {/* Header & Date Range Controls */}
           <div className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-gray-800 gap-4">
             <div>
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white flex items-center gap-2">
@@ -113,7 +112,6 @@ function Home() {
             </div>
           </div>
 
-          {/* Error State */}
           {error && (
             <div className="mt-6 p-4 rounded-xl bg-red-950/60 border border-red-800/80 flex items-center justify-between text-red-200">
               <div className="flex items-center gap-3">
@@ -129,7 +127,6 @@ function Home() {
             </div>
           )}
 
-          {/* Loading Skeleton */}
           {loading && !analytics && (
             <div className="mt-8 space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -145,12 +142,9 @@ function Home() {
             </div>
           )}
 
-          {/* Dashboard Content */}
           {analytics && (
             <div className="mt-6 space-y-8">
-              {/* KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* Total Platform Revenue */}
                 <div className="bg-gray-900/80 border border-gray-800 p-5 rounded-2xl relative overflow-hidden group hover:border-[#357a7e] transition-all">
                   <div className="flex items-center justify-between text-gray-400 text-xs font-medium uppercase tracking-wider">
                     <span>Platform GMV</span>
@@ -167,7 +161,6 @@ function Home() {
                   </div>
                 </div>
 
-                {/* Total Orders */}
                 <div className="bg-gray-900/80 border border-gray-800 p-5 rounded-2xl relative overflow-hidden group hover:border-[#357a7e] transition-all">
                   <div className="flex items-center justify-between text-gray-400 text-xs font-medium uppercase tracking-wider">
                     <span>Total Orders</span>
@@ -183,7 +176,6 @@ function Home() {
                   </div>
                 </div>
 
-                {/* Active Sellers & Pending Applications */}
                 <div className="bg-gray-900/80 border border-gray-800 p-5 rounded-2xl relative overflow-hidden group hover:border-[#357a7e] transition-all">
                   <div className="flex items-center justify-between text-gray-400 text-xs font-medium uppercase tracking-wider">
                     <span>Active Vendors</span>
@@ -205,7 +197,6 @@ function Home() {
                   </div>
                 </div>
 
-                {/* Catalog & Customers */}
                 <div className="bg-gray-900/80 border border-gray-800 p-5 rounded-2xl relative overflow-hidden group hover:border-[#357a7e] transition-all">
                   <div className="flex items-center justify-between text-gray-400 text-xs font-medium uppercase tracking-wider">
                     <span>Catalog Products</span>
@@ -227,7 +218,6 @@ function Home() {
                 </div>
               </div>
 
-              {/* Sales Revenue Trend Chart */}
               <div className="bg-gray-900/80 border border-gray-800 rounded-2xl p-6">
                 <div className="flex items-center justify-between mb-6">
                   <div>
@@ -245,7 +235,6 @@ function Home() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {/* Visual Bar Chart */}
                     <div className="h-48 flex items-end gap-2 pt-6 pb-2 border-b border-gray-800 overflow-x-auto">
                       {analytics.salesTrend.map((d, idx) => {
                         const heightPct = Math.max((d.revenue / maxRevenue) * 100, 4);
@@ -254,7 +243,6 @@ function Home() {
                             key={idx}
                             className="flex-1 min-w-[28px] max-w-[48px] flex flex-col items-center group relative cursor-pointer"
                           >
-                            {/* Tooltip */}
                             <div className="absolute -top-12 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-20 bg-gray-950 border border-gray-700 text-white text-[11px] py-1 px-2 rounded-lg whitespace-nowrap shadow-xl">
                               <p className="font-bold">₹{d.revenue.toLocaleString("en-IN")}</p>
                               <p className="text-gray-400">{d.orders} orders · {d.date}</p>
@@ -275,9 +263,7 @@ function Home() {
                 )}
               </div>
 
-              {/* Order Status Distribution & Payment Methods */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Order Status Breakdown */}
                 <div className="bg-gray-900/80 border border-gray-800 rounded-2xl p-6">
                   <h2 className="text-lg font-bold text-white mb-1">Order Fulfillment Status</h2>
                   <p className="text-xs text-gray-400 mb-5">Distribution across pipeline stages</p>
@@ -308,7 +294,6 @@ function Home() {
                   </div>
                 </div>
 
-                {/* Top Performing Vendors */}
                 <div className="bg-gray-900/80 border border-gray-800 rounded-2xl p-6">
                   <h2 className="text-lg font-bold text-white mb-1">Top Performing Vendors</h2>
                   <p className="text-xs text-gray-400 mb-5">Highest grossing approved marketplace sellers</p>
@@ -346,7 +331,6 @@ function Home() {
                 </div>
               </div>
 
-              {/* Pending Seller Applications Review Table */}
               <div className="bg-gray-900/80 border border-gray-800 rounded-2xl p-6">
                 <div className="flex items-center justify-between mb-4">
                   <div>
@@ -411,7 +395,6 @@ function Home() {
                 )}
               </div>
 
-              {/* Recent Orders Overview */}
               <div className="bg-gray-900/80 border border-gray-800 rounded-2xl p-6">
                 <h2 className="text-lg font-bold text-white mb-1">Recent Platform Orders</h2>
                 <p className="text-xs text-gray-400 mb-4">Latest multi-vendor transactions across the marketplace</p>

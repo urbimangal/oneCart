@@ -3,12 +3,10 @@ import SubOrder from "../model/subOrderModel.js";
 import Product from "../model/productModel.js";
 import mongoose from "mongoose";
 import validator from "validator";
+import { notifySellerApplicationSubmitted } from "../services/emailService.js";
 
-/**
- * Apply for a seller account
- * Endpoint: POST /api/sellers/apply
- * Access: Authenticated Customer
- */
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export const applySeller = async (req, res) => {
   try {
     const {
@@ -20,7 +18,6 @@ export const applySeller = async (req, res) => {
       taxId,
     } = req.body;
 
-    // Validation
     if (!storeName || storeName.trim().length < 3) {
       return res.status(400).json({
         success: false,
@@ -62,9 +59,8 @@ export const applySeller = async (req, res) => {
       });
     }
 
-    // Check store name uniqueness
     const existingStore = await SellerProfile.findOne({
-      storeName: { $regex: new RegExp(`^${storeName.trim()}$`, "i") },
+      storeName: { $regex: new RegExp(`^${escapeRegex(storeName.trim())}$`, "i") },
       user: { $ne: req.user._id },
     });
     if (existingStore) {
@@ -74,7 +70,6 @@ export const applySeller = async (req, res) => {
       });
     }
 
-    // Check if current user already has an application
     const existingApplication = await SellerProfile.findOne({ user: req.user._id });
     if (existingApplication) {
       if (existingApplication.status === "pending") {
@@ -99,7 +94,6 @@ export const applySeller = async (req, res) => {
         });
       }
 
-      // If previously rejected, allow re-application by updating profile back to pending
       existingApplication.storeName = storeName.trim();
       existingApplication.storeDescription = storeDescription?.trim() || "";
       existingApplication.businessEmail = businessEmail.toLowerCase().trim();
@@ -113,6 +107,8 @@ export const applySeller = async (req, res) => {
 
       await existingApplication.save();
 
+      notifySellerApplicationSubmitted(existingApplication, req.user);
+
       return res.status(200).json({
         success: true,
         message: "Seller application re-submitted successfully and is pending administrator review.",
@@ -120,7 +116,6 @@ export const applySeller = async (req, res) => {
       });
     }
 
-    // Create new seller profile
     const newProfile = await SellerProfile.create({
       user: req.user._id,
       storeName: storeName.trim(),
@@ -131,6 +126,8 @@ export const applySeller = async (req, res) => {
       taxId: taxId.trim(),
       status: "pending",
     });
+
+    notifySellerApplicationSubmitted(newProfile, req.user);
 
     return res.status(201).json({
       success: true,
@@ -146,11 +143,6 @@ export const applySeller = async (req, res) => {
   }
 };
 
-/**
- * Get current user's seller application status and profile
- * Endpoint: GET /api/sellers/profile
- * Access: Authenticated User
- */
 export const getSellerProfile = async (req, res) => {
   try {
     const profile = await SellerProfile.findOne({ user: req.user._id });
@@ -177,11 +169,6 @@ export const getSellerProfile = async (req, res) => {
   }
 };
 
-/**
- * Seller Dashboard Protected API
- * Endpoint: GET /api/sellers/dashboard
- * Access: Approved Sellers & Admin
- */
 export const getSellerDashboard = async (req, res) => {
   try {
     return res.status(200).json({
@@ -202,25 +189,21 @@ export const getSellerDashboard = async (req, res) => {
   }
 };
 
-/**
- * Seller Analytics & Performance Metrics
- * Endpoint: GET /api/sellers/analytics
- * Access: Approved Seller (strictly isolated to own store data)
- * Query: ?range=7d|30d|90d|all&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
- */
 export const getSellerAnalytics = async (req, res) => {
   try {
     const sellerId = new mongoose.Types.ObjectId(req.userId);
     const { range, startDate, endDate } = req.query;
 
-    // 1. Calculate Date Range
     const now = new Date();
-    let start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000); // default 30d
+    let start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     let end = now;
 
     if (startDate && endDate) {
       start = new Date(startDate);
       end = new Date(endDate);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+        return res.status(400).json({ success: false, message: "Invalid startDate or endDate query parameter." });
+      }
       end.setHours(23, 59, 59, 999);
     } else if (range === "7d") {
       start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -232,7 +215,6 @@ export const getSellerAnalytics = async (req, res) => {
       start = new Date(0);
     }
 
-    // 2. Financial Summary (excluding cancelled orders)
     const financialSummary = await SubOrder.aggregate([
       {
         $match: {
@@ -257,7 +239,6 @@ export const getSellerAnalytics = async (req, res) => {
     const totalOrders = financialSummary[0]?.totalOrders || 0;
     const avgOrderValue = Math.round((financialSummary[0]?.avgOrderValue || 0) * 100) / 100;
 
-    // 3. Orders Breakdown by Status (all statuses in range)
     const statusBreakdownRaw = await SubOrder.aggregate([
       {
         $match: {
@@ -286,7 +267,6 @@ export const getSellerAnalytics = async (req, res) => {
       }
     });
 
-    // 4. Sales Timeline (daily trend for visualization)
     const salesTrend = await SubOrder.aggregate([
       {
         $match: {
@@ -313,7 +293,6 @@ export const getSellerAnalytics = async (req, res) => {
       },
     ]);
 
-    // 5. Inventory Health Metrics
     const inventoryStats = await Product.aggregate([
       { $match: { seller: sellerId } },
       {
@@ -358,7 +337,6 @@ export const getSellerAnalytics = async (req, res) => {
       inStock: 0,
     };
 
-    // 6. Top Selling Products
     const topProducts = await SubOrder.aggregate([
       {
         $match: {
@@ -393,7 +371,6 @@ export const getSellerAnalytics = async (req, res) => {
       },
     ]);
 
-    // 7. Recent Sub-Orders (limit 5)
     const recentOrders = await SubOrder.find({ seller: sellerId })
       .populate("customer", "name email phone")
       .populate("parentOrder", "orderNumber paymentStatus paymentMethod shippingAddress")

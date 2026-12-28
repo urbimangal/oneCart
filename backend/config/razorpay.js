@@ -3,12 +3,6 @@ import crypto from "crypto";
 
 let razorpayClient = null;
 
-/**
- * Checks whether payment simulation is explicitly enabled.
- * Simulation is ONLY permitted when explicitly enabled via environment variable
- * or when executing inside the automated test environment (NODE_ENV === "test").
- * In production, it fails closed if real credentials are not configured.
- */
 export const isSimulationAllowed = () => {
   return (
     process.env.ALLOW_PAYMENT_SIMULATION === "true" ||
@@ -16,10 +10,6 @@ export const isSimulationAllowed = () => {
   );
 };
 
-/**
- * Returns a cached Razorpay client instance.
- * Throws an explicit error if credentials are missing and simulation is not allowed.
- */
 export const getRazorpayInstance = () => {
   const key_id = process.env.RAZORPAY_KEY_ID;
   const key_secret = process.env.RAZORPAY_KEY_SECRET;
@@ -41,12 +31,6 @@ export const getRazorpayInstance = () => {
   return razorpayClient;
 };
 
-/**
- * Creates a Razorpay Order
- * Enforces server-side amount calculation strictly in paise (1 INR = 100 paise).
- * Supports both legitimate Razorpay test keys (rzp_test_*) and live keys (rzp_live_*).
- * Never silently falls back to simulated payment when live Razorpay API fails.
- */
 export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) => {
   const amountInPaise = Math.round(Number(amountInINR) * 100);
 
@@ -63,8 +47,6 @@ export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) 
     (keyId.startsWith("rzp_test_") || keyId.startsWith("rzp_live_"));
 
   if (hasLegitKeys) {
-    // When legitimate credentials are provided, always call the real Razorpay API.
-    // If it fails, do NOT silently fall back to simulation - throw real error.
     try {
       const client = getRazorpayInstance();
       const rzpOrder = await client.orders.create({
@@ -76,7 +58,6 @@ export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) 
       return rzpOrder;
     } catch (err) {
       console.error("Razorpay API order creation failed:", err.message);
-      // In explicit test mode only, allow simulation if gateway is unreachable (e.g. offline tests)
       if (isSimulationAllowed()) {
         console.warn("Test mode: simulating order creation following gateway error:", err.message);
       } else {
@@ -85,14 +66,12 @@ export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) 
     }
   }
 
-  // Simulation is only allowed when explicitly configured for test environments
   if (!isSimulationAllowed()) {
     throw new Error(
       "Payment gateway is not configured for production. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET."
     );
   }
 
-  // Controlled deterministic simulation for explicit test mode
   const simulatedId = `order_${crypto.randomBytes(12).toString("hex")}`;
   return {
     id: simulatedId,
@@ -109,12 +88,6 @@ export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) 
   };
 };
 
-/**
- * Verifies Razorpay payment signature from client checkout
- * Formula: HMAC-SHA256(order_id + "|" + payment_id, secret)
- * Uses constant-time buffer comparison to prevent timing attacks.
- * Fails closed if secrets are missing.
- */
 export const verifyPaymentSignature = ({
   razorpayOrderId,
   razorpayPaymentId,
@@ -152,12 +125,6 @@ export const verifyPaymentSignature = ({
   }
 };
 
-/**
- * Verifies Razorpay webhook signature
- * Formula: HMAC-SHA256(rawBody, webhookSecret)
- * Uses constant-time buffer comparison to prevent timing attacks.
- * Fails closed if secrets are missing.
- */
 export const verifyWebhookSignature = ({
   rawBody,
   signature,

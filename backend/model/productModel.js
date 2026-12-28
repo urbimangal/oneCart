@@ -63,7 +63,6 @@ const productSchema = new mongoose.Schema(
       index: true,
     },
     images: [imageSchema],
-    // Backward-compatibility image fields for existing frontend pages (Card, Detail, Cart, Lists)
     image1: { type: String, default: "" },
     image2: { type: String, default: "" },
     image3: { type: String, default: "" },
@@ -97,7 +96,6 @@ const productSchema = new mongoose.Schema(
   }
 );
 
-// Pre-save hook: sync image1..4 with images array for 100% backward compatibility
 productSchema.pre("save", function () {
   if (this.images && this.images.length > 0) {
     if (!this.image1 && this.images[0]) this.image1 = this.images[0].url;
@@ -105,7 +103,6 @@ productSchema.pre("save", function () {
     if (!this.image3 && this.images[2]) this.image3 = this.images[2].url;
     if (!this.image4 && this.images[3]) this.image4 = this.images[3].url;
   }
-  // Automatically adjust status if stock reaches 0
   if (this.stock === 0 && this.status === "active") {
     this.status = "out_of_stock";
   } else if (this.stock > 0 && this.status === "out_of_stock") {
@@ -113,7 +110,6 @@ productSchema.pre("save", function () {
   }
 });
 
-// Full-text search index across name, description, category, and subcategory
 productSchema.index({
   name: "text",
   description: "text",
@@ -121,7 +117,6 @@ productSchema.index({
   subCategory: "text",
 });
 
-// Compound indexes for optimal catalog querying and filtering
 productSchema.index({ category: 1, price: 1 });
 productSchema.index({ seller: 1, status: 1 });
 productSchema.index({ status: 1, createdAt: -1 });

@@ -33,7 +33,6 @@ const categorySchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Auto-generate slug before validation
 categorySchema.pre("validate", function () {
   if (this.name && !this.slug) {
     this.slug = this.name

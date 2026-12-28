@@ -8,7 +8,6 @@ function ShopContext({children}) {
     let [products,setProducts]=useState([])
     let {userData}=useContext(userDataContext)
     let {serverUrl}=useContext(authDataContext)
-    console.log("UserData =", userData);
     let [search,setSearch]=useState("")
     let [showSearch,setShowSearch]=useState(false)
     let [cartItem,setCartItem]=useState({});
@@ -17,17 +16,16 @@ function ShopContext({children}) {
     const getProducts=async()=>{
         try {
             let result=await axios.get(serverUrl+"/api/product/list",{withCredentials:true})
-            console.log(result.data)
-            setProducts(result.data)
+            setProducts(Array.isArray(result.data) ? result.data : result.data?.products || [])
         } catch (error) {
-            console.log(error)
+            console.error("Failed to fetch products:", error.message)
         }
     }
     const addToCart=async(itemId,size)=>{
       if(!size){
-        console.log("Select Product Size");
         return;
       }
+      const prevCart = structuredClone(cartItem);
       let cartData=structuredClone(cartItem);
       if(cartData[itemId]){
         if(cartData[itemId][size]){
@@ -43,24 +41,19 @@ function ShopContext({children}) {
       setCartItem(cartData)
       if(userData){
         try {
-          let result=await axios.post(serverUrl+"/api/cart/add",{itemId,size},{withCredentials:true})
-          console.log(result.data)
+          await axios.post(serverUrl+"/api/cart/add",{itemId,size},{withCredentials:true})
         } catch (error) {
-          console.log(error)
-          console.error(error.message)
+          setCartItem(prevCart)
+          console.error(error.response?.data?.message || error.message)
         }
-      }else{
-        console.log("Add error")
       }
-
     }
     const getUserCart=async()=>{
       try {
         const result=await axios.post(serverUrl+"/api/cart/get",{},{withCredentials:true});
-        setCartItem(result.data)
+        setCartItem(result.data || {})
       } catch (error) {
-        console.log(error)
-        console.error(error.message)
+        console.error(error.response?.data?.message || error.message)
       }
     }
     const getCartCount=()=>{
@@ -71,22 +64,24 @@ function ShopContext({children}) {
             if(cartItem[items][item]>0){
               totalCount+=cartItem[items][item]
             }
-          } catch (_err) {
-            // Ignored safe parsing
+          } catch {
           }
         }
       }
       return totalCount;
     }
     const updateQuantity=async(itemId,size,quantity)=>{
+      const prevCart = structuredClone(cartItem);
       let cartData=structuredClone(cartItem);
+      if (!cartData[itemId]) cartData[itemId] = {};
       cartData[itemId][size]=quantity
       setCartItem(cartData)
       if(userData){
         try {
           await axios.post(serverUrl+"/api/cart/update",{itemId,size,quantity},{withCredentials:true})
         } catch (error) {
-          console.log(error)
+          setCartItem(prevCart)
+          console.error(error.response?.data?.message || error.message)
         }
       }
     }
@@ -100,8 +95,7 @@ function ShopContext({children}) {
             if(cartItem[items][item]>0 && itemInfo.price){
               totalAmount+=itemInfo.price*cartItem[items][item]
             }
-          } catch (_err) {
-            // Ignored safe parsing
+          } catch {
           }
         }
       }
@@ -111,7 +105,11 @@ function ShopContext({children}) {
         getProducts( )
     },[])
     useEffect(()=>{
-      getUserCart()
+      if (userData) {
+        getUserCart()
+      } else {
+        setCartItem({})
+      }
     },[userData])
     let value={
         products,currency,delivery_fee,getProducts,search,setSearch,showSearch,setShowSearch,cartItem,addToCart,getCartCount,setCartItem,updateQuantity,getCartAmount

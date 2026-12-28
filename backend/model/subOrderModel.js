@@ -133,7 +133,6 @@ const subOrderSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Query index for seller portal lookups and aggregation pipelines
 subOrderSchema.index({ seller: 1, fulfillmentStatus: 1, createdAt: -1 });
 subOrderSchema.index({ seller: 1, createdAt: -1 });
 

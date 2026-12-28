@@ -5,13 +5,8 @@ import SubOrder from "../model/subOrderModel.js";
 import Product from "../model/productModel.js";
 import Category from "../model/categoryModel.js";
 import mongoose from "mongoose";
+import { notifySellerStatusDecision } from "../services/emailService.js";
 
-/**
- * List all seller applications
- * Endpoint: GET /api/admin/sellers
- * Access: Admin Only
- * Query: ?status=pending|approved|rejected|suspended
- */
 export const getSellerApplications = async (req, res) => {
   try {
     const { status } = req.query;
@@ -47,11 +42,6 @@ export const getSellerApplications = async (req, res) => {
   }
 };
 
-/**
- * Get details of a single seller application
- * Endpoint: GET /api/admin/sellers/:id
- * Access: Admin Only
- */
 export const getSellerApplicationById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -80,11 +70,6 @@ export const getSellerApplicationById = async (req, res) => {
   }
 };
 
-/**
- * Approve a seller application
- * Endpoint: PUT /api/admin/sellers/:id/approve
- * Access: Admin Only
- */
 export const approveSellerApplication = async (req, res) => {
   try {
     const { id } = req.params;
@@ -97,15 +82,21 @@ export const approveSellerApplication = async (req, res) => {
       return res.status(404).json({ success: false, message: "Seller application not found." });
     }
 
-    // Update SellerProfile to approved
     application.status = "approved";
     application.rejectionReason = "";
     application.reviewedAt = new Date();
     application.reviewedBy = req.user._id;
     await application.save();
 
-    // Elevate user's role to 'seller'
-    await User.findByIdAndUpdate(application.user, { role: "seller" });
+    const applicantUser = await User.findByIdAndUpdate(
+      application.user,
+      { role: "seller" },
+      { returnDocument: "after" }
+    );
+
+    if (applicantUser) {
+      notifySellerStatusDecision(application, applicantUser, "approved");
+    }
 
     return res.status(200).json({
       success: true,
@@ -121,11 +112,6 @@ export const approveSellerApplication = async (req, res) => {
   }
 };
 
-/**
- * Reject a seller application
- * Endpoint: PUT /api/admin/sellers/:id/reject
- * Access: Admin Only
- */
 export const rejectSellerApplication = async (req, res) => {
   try {
     const { id } = req.params;
@@ -140,15 +126,21 @@ export const rejectSellerApplication = async (req, res) => {
       return res.status(404).json({ success: false, message: "Seller application not found." });
     }
 
-    // Update SellerProfile to rejected
     application.status = "rejected";
     application.rejectionReason = rejectionReason?.trim() || "Application did not meet seller guidelines.";
     application.reviewedAt = new Date();
     application.reviewedBy = req.user._id;
     await application.save();
 
-    // Ensure user remains 'customer'
-    await User.findByIdAndUpdate(application.user, { role: "customer" });
+    const applicantUser = await User.findByIdAndUpdate(
+      application.user,
+      { role: "customer" },
+      { returnDocument: "after" }
+    );
+
+    if (applicantUser) {
+      notifySellerStatusDecision(application, applicantUser, "rejected", application.rejectionReason);
+    }
 
     return res.status(200).json({
       success: true,
@@ -164,11 +156,6 @@ export const rejectSellerApplication = async (req, res) => {
   }
 };
 
-/**
- * Suspend an approved seller
- * Endpoint: PUT /api/admin/sellers/:id/suspend
- * Access: Admin Only
- */
 export const suspendSeller = async (req, res) => {
   try {
     const { id } = req.params;
@@ -198,24 +185,20 @@ export const suspendSeller = async (req, res) => {
   }
 };
 
-/**
- * Platform-Wide Analytics for Executive Admin Dashboard
- * Endpoint: GET /api/admin/analytics
- * Access: Admin Only
- * Query: ?range=7d|30d|90d|all&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD
- */
 export const getAdminAnalytics = async (req, res) => {
   try {
     const { range, startDate, endDate } = req.query;
 
-    // 1. Calculate Date Range
     const now = new Date();
-    let start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000); // default 30d
+    let start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     let end = now;
 
     if (startDate && endDate) {
       start = new Date(startDate);
       end = new Date(endDate);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+        return res.status(400).json({ success: false, message: "Invalid startDate or endDate query parameter." });
+      }
       end.setHours(23, 59, 59, 999);
     } else if (range === "7d") {
       start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -227,7 +210,6 @@ export const getAdminAnalytics = async (req, res) => {
       start = new Date(0);
     }
 
-    // 2. Platform Financials (from Order model)
     const financialStats = await Order.aggregate([
       {
         $match: {
@@ -253,7 +235,6 @@ export const getAdminAnalytics = async (req, res) => {
     const totalOrders = financialStats[0]?.totalOrders || 0;
     const avgOrderValue = Math.round((financialStats[0]?.avgOrderValue || 0) * 100) / 100;
 
-    // 3. Platform Order Status Distribution
     const statusCountsRaw = await Order.aggregate([
       { $match: { createdAt: { $gte: start, $lte: end } } },
       { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
@@ -271,7 +252,6 @@ export const getAdminAnalytics = async (req, res) => {
       }
     });
 
-    // 4. Payment Method & Status Distribution
     const paymentMethodsRaw = await Order.aggregate([
       { $match: { createdAt: { $gte: start, $lte: end } } },
       { $group: { _id: "$paymentMethod", count: { $sum: 1 }, total: { $sum: "$totalPrice" } } },
@@ -282,7 +262,6 @@ export const getAdminAnalytics = async (req, res) => {
       { $group: { _id: "$paymentStatus", count: { $sum: 1 } } },
     ]);
 
-    // 5. Platform Sales Trend (Daily for visualization)
     const salesTrend = await Order.aggregate([
       {
         $match: {
@@ -308,7 +287,6 @@ export const getAdminAnalytics = async (req, res) => {
       },
     ]);
 
-    // 6. Seller Ecosystem Metrics
     const sellerCounts = {
       total: await SellerProfile.countDocuments(),
       pending: await SellerProfile.countDocuments({ status: "pending" }),
@@ -317,7 +295,6 @@ export const getAdminAnalytics = async (req, res) => {
       suspended: await SellerProfile.countDocuments({ status: "suspended" }),
     };
 
-    // Top Performing Sellers Leaderboard
     const topSellers = await SubOrder.aggregate([
       {
         $match: {
@@ -357,7 +334,6 @@ export const getAdminAnalytics = async (req, res) => {
       },
     ]);
 
-    // 7. Customers & Catalog Metrics
     const customerCount = await User.countDocuments({ role: "customer" });
     const productStats = await Product.aggregate([
       {
@@ -384,7 +360,6 @@ export const getAdminAnalytics = async (req, res) => {
       totalCategories: await Category.countDocuments(),
     };
 
-    // 8. Recent Activity
     const recentOrders = await Order.find()
       .populate("customer", "name email")
       .populate({ path: "subOrders", select: "sellerStoreName totalAmount fulfillmentStatus" })

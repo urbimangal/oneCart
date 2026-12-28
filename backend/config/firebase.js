@@ -6,7 +6,6 @@ export const initFirebase = () => {
   if (firebaseInitialized) return admin;
 
   try {
-    // 1. Check for complete service account JSON string in env
     if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
       const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
       admin.initializeApp({
@@ -14,13 +13,11 @@ export const initFirebase = () => {
       });
       firebaseInitialized = true;
     } else if (process.env.FIREBASE_PROJECT_ID) {
-      // 2. Initialize with project ID if available
       admin.initializeApp({
         projectId: process.env.FIREBASE_PROJECT_ID,
       });
       firebaseInitialized = true;
     } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      // 3. Application default credentials
       admin.initializeApp({
         credential: admin.credential.applicationDefault(),
       });
@@ -33,18 +30,15 @@ export const initFirebase = () => {
   return admin;
 };
 
-/**
- * Verifies a Firebase ID token sent from the client.
- * Returns decoded token containing { uid, email, name, email_verified }.
- * Fails closed in production if token cannot be verified or Firebase is unconfigured.
- */
 export const verifyFirebaseIdToken = async (idToken) => {
   if (!idToken || typeof idToken !== "string") {
     throw new Error("Missing or invalid Firebase ID token.");
   }
 
-  // Support test mode simulation for local testing or test tokens
-  if (process.env.NODE_ENV === "test" || process.env.ALLOW_AUTH_SIMULATION === "true") {
+  if (
+    process.env.NODE_ENV !== "production" &&
+    (process.env.NODE_ENV === "test" || process.env.ALLOW_AUTH_SIMULATION === "true")
+  ) {
     if (idToken.startsWith("mock_firebase_token_")) {
       const parts = idToken.split("_");
       const identifier = parts[parts.length - 1] || "user";
@@ -63,7 +57,6 @@ export const verifyFirebaseIdToken = async (idToken) => {
 
   if (!firebaseInitialized && admin.apps.length === 0) {
     if (process.env.NODE_ENV === "test") {
-      // Decode JWT payload for testing without live network to Google servers
       try {
         const payloadBase64 = idToken.split(".")[1];
         if (payloadBase64) {
@@ -78,7 +71,6 @@ export const verifyFirebaseIdToken = async (idToken) => {
           }
         }
       } catch (_e) {
-        // Fall through to error
       }
     }
     throw new Error(

@@ -30,7 +30,6 @@ function PlaceOrder() {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
-  // Build items array from cartItem state
   const getOrderItems = () => {
     const items = [];
     for (const productId in cartItem) {
@@ -92,32 +91,41 @@ function PlaceOrder() {
 
       const { order, razorpayOrder } = res.data;
 
-      // Handle Cash on Delivery
       if (paymentMethod === "COD") {
         setCartItem({});
         navigate("/orders");
         return;
       }
 
-      // Handle Razorpay Online Payment
       if (paymentMethod === "Razorpay") {
+        const razorpayKey = razorpayOrder?.keyId || import.meta.env.VITE_RAZORPAY_KEY_ID;
+        if (!razorpayOrder?.id || !razorpayKey) {
+          setErrorMessage(
+            "Order created, but online payment could not be initialized. Please check your Orders page or try again."
+          );
+          setCartItem({});
+          setTimeout(() => navigate("/orders"), 2000);
+          return;
+        }
+
         const isScriptLoaded = await loadRazorpayScript();
 
         if (!isScriptLoaded || !window.Razorpay) {
-          // Fallback or warning if checkout script blocked
-          alert("Order created! Online payment gateway is in test mode. Redirecting to your orders.");
+          setErrorMessage(
+            "Order created, but the Razorpay checkout script failed to load. Please disable any blockers or retry payment from your Orders page."
+          );
           setCartItem({});
-          navigate("/orders");
+          setTimeout(() => navigate("/orders"), 2000);
           return;
         }
 
         const options = {
-          key: razorpayOrder?.keyId || "rzp_test_onecart_sandbox",
-          amount: razorpayOrder?.amount,
-          currency: razorpayOrder?.currency || "INR",
+          key: razorpayKey,
+          amount: razorpayOrder.amount,
+          currency: razorpayOrder.currency || "INR",
           name: "OneCart Multi-Vendor Marketplace",
           description: `Order #${order.orderNumber}`,
-          order_id: razorpayOrder?.id,
+          order_id: razorpayOrder.id,
           prefill: {
             name: formData.fullName,
             contact: formData.phone,
@@ -185,7 +193,6 @@ function PlaceOrder() {
         )}
 
         <form onSubmit={handleCheckout} className="grid grid-cols-1 lg:grid-cols-12 gap-10">
-          {/* Shipping Address Form */}
           <div className="lg:col-span-7 bg-[#1c2e32]/80 border border-gray-800 rounded-2xl p-6 md:p-8 shadow-xl">
             <h2 className="text-lg font-bold text-teal-300 mb-6 flex items-center gap-2">
               <FaShieldAlt className="w-5 h-5 text-teal-400" />
@@ -284,7 +291,6 @@ function PlaceOrder() {
             </div>
           </div>
 
-          {/* Payment Method & Cart Summary */}
           <div className="lg:col-span-5 flex flex-col gap-6">
             <div className="bg-[#1c2e32]/80 border border-gray-800 rounded-2xl p-6 md:p-8 shadow-xl">
               <h2 className="text-lg font-bold text-teal-300 mb-4 flex items-center gap-2">
@@ -345,7 +351,6 @@ function PlaceOrder() {
               </div>
             </div>
 
-            {/* Order Total & Submit */}
             <div className="bg-[#1c2e32]/80 border border-gray-800 rounded-2xl p-6 md:p-8 shadow-xl">
               <CartTotal />
 

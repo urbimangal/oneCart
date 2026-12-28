@@ -4,6 +4,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import multer from "multer";
 import path from "path";
 import { fileURLToPath } from "url";
 import mongoose from "mongoose";
@@ -25,7 +26,6 @@ import paymentRoutes from "./routes/paymentRoutes.js";
 const port = process.env.PORT || 8000;
 const app = express();
 
-// Security: Helmet HTTP Response Headers
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },
@@ -33,7 +33,6 @@ app.use(
   })
 );
 
-// Core body parsers with rawBody capture for webhook signature verification & request size limits
 app.use(
   express.json({
     limit: "10mb",
@@ -45,7 +44,6 @@ app.use(
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 app.use(cookieParser());
 
-// Dynamic CORS configuration supporting local development and production environments
 const defaultOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
@@ -72,21 +70,18 @@ const allowedOrigins = [...new Set([...defaultOrigins, ...envOrigins])];
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (such as mobile apps, curl, or server-to-server tests)
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
       if (process.env.NODE_ENV === "production") {
         return callback(new Error(`CORS policy violation: Origin '${origin}' is not authorized.`));
       }
-      // Permissive during local development
       return callback(null, true);
     },
     credentials: true,
   })
 );
 
-// Rate Limiting on sensitive endpoints (disabled during automated test execution)
 const isTestEnv = process.env.NODE_ENV === "test";
 
 const authLimiter = isTestEnv
@@ -115,10 +110,29 @@ const checkoutLimiter = isTestEnv
       },
     });
 
-// API Route Mounts with security limiters
+const paymentLimiter = isTestEnv
+  ? (_req, _res, next) => next()
+  : rateLimit({
+      windowMs: 5 * 60 * 1000,
+      max: 30,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: {
+        success: false,
+        message: "Too many payment requests in a short period. Please wait a moment.",
+      },
+    });
+
 app.use("/api/auth/login", authLimiter);
 app.use("/api/auth/registration", authLimiter);
+app.use("/api/auth/register", authLimiter);
 app.use("/api/auth/googleLogin", authLimiter);
+app.use("/api/auth/google", authLimiter);
+app.use("/api/auth/adminLogin", authLimiter);
+app.use("/api/auth/admin/login", authLimiter);
+app.use("/api/auth/admin", authLimiter);
+app.use("/api/auth/forgot-password", authLimiter);
+app.use("/api/auth/reset-password", authLimiter);
 app.use("/api/auth", authRoute);
 
 app.use("/api/user", userRoutes);
@@ -129,32 +143,29 @@ app.use("/api/cart", cartRoutes);
 
 app.use("/api/orders/checkout", checkoutLimiter);
 app.use("/api/orders", orderRoutes);
+app.use("/api/payments/create-order", paymentLimiter);
+app.use("/api/payments/verify-signature", paymentLimiter);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/sellers", sellerRoutes);
 app.use("/api/admin", adminRoutes);
 
-// Health check endpoint
 app.get("/", (req, res) => {
   res.status(200).json({ status: "healthy", service: "OneCart Marketplace API", version: "1.0.0" });
 });
 
-// Centralized 404 Handler
 app.use((req, res) => {
   res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.originalUrl}` });
 });
 
-// Centralized Global Error Handler
 app.use((err, req, res, next) => {
   if (res.headersSent) {
     return next(err);
   }
 
-  // Handle CORS Errors
   if (err.message && err.message.includes("CORS policy violation")) {
     return res.status(403).json({ success: false, message: err.message });
   }
 
-  // Mongoose CastError (e.g. invalid ObjectId)
   if (err.name === "CastError") {
     return res.status(400).json({
       success: false,
@@ -162,7 +173,6 @@ app.use((err, req, res, next) => {
     });
   }
 
-  // Mongoose ValidationError
   if (err.name === "ValidationError") {
     const messages = Object.values(err.errors).map((val) => val.message);
     return res.status(400).json({
@@ -172,7 +182,6 @@ app.use((err, req, res, next) => {
     });
   }
 
-  // MongoDB duplicate key error (E11000)
   if (err.code === 11000) {
     const field = Object.keys(err.keyValue || {})[0] || "field";
     return res.status(400).json({
@@ -181,7 +190,17 @@ app.use((err, req, res, next) => {
     });
   }
 
-  // Malformed JSON syntax error
+  if (err instanceof multer.MulterError) {
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Uploaded file is too large. Maximum allowed size is 5MB."
+        : `File upload error: ${err.message}`;
+    return res.status(400).json({
+      success: false,
+      message,
+    });
+  }
+
   if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
     return res.status(400).json({
       success: false,
@@ -192,7 +211,6 @@ app.use((err, req, res, next) => {
   const statusCode = err.statusCode || err.status || 500;
   const isProd = process.env.NODE_ENV === "production";
 
-  // Hide internal server error stack traces in production
   const responseMessage =
     isProd && statusCode === 500
       ? "An internal server error occurred. Please try again later."
@@ -204,16 +222,18 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Startup sequence: Connect to Database FIRST, then listen
 let server = null;
 if (process.env.NODE_ENV !== "test") {
+  if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+    console.error("FATAL: JWT_SECRET environment variable must be set in production.");
+    process.exit(1);
+  }
   connectDb()
     .then(() => {
       server = app.listen(port, () => {
         console.log(`Server running securely at port ${port}`);
       });
 
-      // Graceful shutdown handlers
       const handleShutdown = async (signal) => {
         console.log(`\nReceived ${signal}. Initiating graceful shutdown...`);
         if (server) {

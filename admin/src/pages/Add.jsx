@@ -17,41 +17,50 @@ function Add() {
   let [subCategory,setSubCategory]=useState("TopWear")
   let [bestSeller,setBestSeller]=useState(false)
   let [sizes,setSizes]=useState([])
+  let [stock,setStock]=useState("10")
+  let [loading,setLoading]=useState(false)
+  let [errorMsg,setErrorMsg]=useState("")
+  let [successMsg,setSuccessMsg]=useState("")
   let {serverUrl}=useContext(AuthDataContext)
   const handleAddProduct=async(e)=>{
     e.preventDefault()
+    setErrorMsg("")
+    setSuccessMsg("")
     try {
+      setLoading(true)
       let formData=new FormData()
       formData.append("name",name)
       formData.append("description",description)
       formData.append("price",price)
+      formData.append("stock",stock)
       formData.append("category",category)
       formData.append("subCategory",subCategory)
       formData.append("bestSeller",bestSeller)
       formData.append("sizes",JSON.stringify(sizes))
-      formData.append("image1",image1)
-      formData.append("image2",image2)
-      formData.append("image3",image3)
-      formData.append("image4",image4)
-      for (let pair of formData.entries()) {
-      console.log(pair[0], pair[1])
-      }
+      if (image1) formData.append("image1",image1)
+      if (image2) formData.append("image2",image2)
+      if (image3) formData.append("image3",image3)
+      if (image4) formData.append("image4",image4)
       let result=await axios.post(serverUrl+"/api/product/addProduct",formData,{withCredentials:true})
-      console.log(result.data)
-      if(result.data){
+      if(result.data?.success){
+        setSuccessMsg("Product added successfully.")
         setName("")
         setDescription("")
         setCategory("Men")
         setPrice("")
+        setStock("10")
         setSubCategory("TopWear")
         setBestSeller(false)
+        setSizes([])
         setImage1(false)
         setImage2(false)
         setImage3(false)
         setImage4(false)
       }
     } catch (error) {
-      console.log(error)
+      setErrorMsg(error.response?.data?.message || "Failed to add product. Please try again.")
+    } finally {
+      setLoading(false)
     }
   }
   return (
@@ -60,25 +69,31 @@ function Add() {
       <Sidebar/>
       <div className='bottom-[5%] w-[82%] h-[100%] flex items-center justify-start overflow-x-hidden absolute right-0'>
         <form onSubmit={handleAddProduct} action="" className='w-[100%] md:w-[90%] h-[100%] mt-[70px] flex flex-col gap-[30px] py-[60px] px-[30px] md:px-[60px]'>
-          <div className='w-[400px] h-[50px] text-[25px] md:text-[40px] text-[white] mt-[20px]'>Add Product Page</div>
+          <div className='w-full max-w-[400px] text-[25px] md:text-[40px] text-[white] mt-[20px]'>Add Product Page</div>
+          {errorMsg && (
+            <div className='w-[80%] p-3 bg-red-950/80 border border-red-500 text-red-200 text-sm rounded-lg'>{errorMsg}</div>
+          )}
+          {successMsg && (
+            <div className='w-[80%] p-3 bg-emerald-950/80 border border-emerald-500 text-emerald-200 text-sm rounded-lg'>{successMsg}</div>
+          )}
           <div className='w-[80%] h-[130px] flex items-start justify-center flex-col mt-[20px] gap-[10px]'>
             <p className='text-[20px] md:text-[25px] font-semibold'>Upload Images</p>
             <div className='w-[100%] h-[100%] flex items-center justify-start'>
               <label htmlFor="image1" className='w-[65px] h-[65px] md:w-[100px] md:h-[100px] cursor-pointer hover:border-[#12b6cb]'>
-                <img src={!image1?uploadImage:URL.createObjectURL(image1)} alt="" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
-                <input required type="file" id='image1' hidden onChange={(e)=>setImage1(e.target.files[0])}/>
+                <img src={!image1?uploadImage:URL.createObjectURL(image1)} alt="Product image 1" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
+                <input type="file" accept="image/*" id='image1' hidden onChange={(e)=>setImage1(e.target.files[0])}/>
               </label>
               <label htmlFor="image2" className='w-[65px] h-[65px] md:w-[100px] md:h-[100px] cursor-pointer hover:border-[#12b6cb]'>
-                <img src={!image2?uploadImage:URL.createObjectURL(image2)} alt="" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
-                <input required type="file" id='image2' hidden onChange={(e)=>setImage2(e.target.files[0])}/>
+                <img src={!image2?uploadImage:URL.createObjectURL(image2)} alt="Product image 2" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
+                <input type="file" accept="image/*" id='image2' hidden onChange={(e)=>setImage2(e.target.files[0])}/>
               </label>
               <label htmlFor="image3" className='w-[65px] h-[65px] md:w-[100px] md:h-[100px] cursor-pointer hover:border-[#12b6cb]'>
-                <img src={!image3?uploadImage:URL.createObjectURL(image3)} alt="" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
-                <input required type="file" id='image3' hidden onChange={(e)=>setImage3(e.target.files[0])}/>
+                <img src={!image3?uploadImage:URL.createObjectURL(image3)} alt="Product image 3" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
+                <input type="file" accept="image/*" id='image3' hidden onChange={(e)=>setImage3(e.target.files[0])}/>
               </label>
               <label htmlFor="image4" className='w-[65px] h-[65px] md:w-[100px] md:h-[100px] cursor-pointer hover:border-[#12b6cb]'>
-                <img src={!image4?uploadImage:URL.createObjectURL(image4)} alt="" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
-                <input required type="file" id='image4' hidden onChange={(e)=>setImage4(e.target.files[0])}/>
+                <img src={!image4?uploadImage:URL.createObjectURL(image4)} alt="Product image 4" className='w-[80%] h-[80%] rounded-lg shadow-2xl hover:border-[#1f321f] border-[2px]' />
+                <input type="file" accept="image/*" id='image4' hidden onChange={(e)=>setImage4(e.target.files[0])}/>
               </label>
             </div>
           </div>
@@ -92,7 +107,7 @@ function Add() {
             <p className='text-[20px] md:text-[25px] font-semibold'>
               Product Description
             </p>
-            <textarea onChange={(e)=>setDescription(e.target.value)} value={description} type="text" placeholder='Type Here' className='w-[600px] h-[100px] max-w-[98%] h-[40px] rounded-lg hover:border-[#41a7ae] border-[2px] bg-slate-600 px-[20px] text-[18px] placeholder:text-gray-400 py-[10px]' />
+            <textarea required onChange={(e)=>setDescription(e.target.value)} value={description} placeholder='Type Here' className='w-[600px] h-[100px] max-w-[98%] rounded-lg hover:border-[#41a7ae] border-[2px] bg-slate-600 px-[20px] text-[18px] placeholder:text-gray-400 py-[10px]' />
           </div>
           <div className='w-[80%] flex items-center gap-[10px] flex-wrap'>
             <div className='md:w-[45%] w-[100%] flex items-start sm:justify-center flex-col gap-[10px]'>
@@ -116,11 +131,19 @@ function Add() {
               </select>
             </div>
           </div>
-          <div className='w-[80%] h-[100px] flex items-start justify-center flex-col gap-[10px]'>
-            <p className='text-[20px] md:text-[25px] font-semibold'>
-              Product Price
-            </p>
-            <input required type="number" onChange={(e)=>setPrice(e.target.value)} value={price} placeholder='₹ 2000' className='w-[600px] max-w-[98%] h-[40px] rounded-lg hover:border-[#41a7ae] border-[2px] bg-slate-600 px-[20px] text-[18px] placeholder:text-gray-400 ' />
+          <div className='w-[80%] flex items-center gap-[20px] flex-wrap'>
+            <div className='md:w-[45%] w-[100%] flex items-start flex-col gap-[10px]'>
+              <p className='text-[20px] md:text-[25px] font-semibold'>
+                Product Price
+              </p>
+              <input required min="1" step="0.01" type="number" onChange={(e)=>setPrice(e.target.value)} value={price} placeholder='₹ 2000' className='w-full h-[40px] rounded-lg hover:border-[#41a7ae] border-[2px] bg-slate-600 px-[20px] text-[18px] placeholder:text-gray-400 ' />
+            </div>
+            <div className='md:w-[45%] w-[100%] flex items-start flex-col gap-[10px]'>
+              <p className='text-[20px] md:text-[25px] font-semibold'>
+                Initial Stock
+              </p>
+              <input required min="0" step="1" type="number" onChange={(e)=>setStock(e.target.value)} value={stock} placeholder='10' className='w-full h-[40px] rounded-lg hover:border-[#41a7ae] border-[2px] bg-slate-600 px-[20px] text-[18px] placeholder:text-gray-400 ' />
+            </div>
           </div>
           <div className='w-[80%] h-[220px] md:h-[100px] flex items-start justify-center flex-col gap-[10px] py-[10px] md:py-[0px]'>
             <p className='text-[20px] md:text-[25px] font-semibold'>Product Size</p>
@@ -138,8 +161,8 @@ function Add() {
               Add to BestSeller
             </label>
           </div>
-          <button className='w-[140px] px-[20px] py-[20px] rounded-xl bg-[#3a8dab] flex items-center justify-center gap-[10px] text-[black] active:bg-slate-700 active:text-white active:border-[2px] border-white cursor-pointer'>
-            Add Product
+          <button disabled={loading} className='w-[180px] px-[20px] py-[14px] rounded-xl bg-[#3a8dab] disabled:opacity-60 flex items-center justify-center gap-[10px] text-[black] font-semibold active:bg-slate-700 active:text-white active:border-[2px] border-white cursor-pointer'>
+            {loading ? "Adding..." : "Add Product"}
           </button>
         </form>
       </div>

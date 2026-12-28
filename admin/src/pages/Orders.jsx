@@ -59,7 +59,6 @@ function Orders() {
       <div className="flex flex-1 pt-[70px]">
         <Sidebar />
         <main className="flex-1 ml-0 md:ml-[18%] p-6 md:p-10 max-w-7xl">
-          {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-gray-800 gap-4">
             <div>
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white flex items-center gap-2">
@@ -80,7 +79,6 @@ function Orders() {
             </button>
           </div>
 
-          {/* Filters & Search */}
           <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-2 sm:pb-0">
               {["all", "processing", "partially_shipped", "completed", "cancelled"].map((st) => (
@@ -110,7 +108,6 @@ function Orders() {
             </div>
           </div>
 
-          {/* Error Banner */}
           {error && (
             <div className="mt-6 p-4 rounded-xl bg-red-950/60 border border-red-800 flex items-center justify-between text-red-200">
               <div className="flex items-center gap-2 text-sm">
@@ -126,7 +123,6 @@ function Orders() {
             </div>
           )}
 
-          {/* Orders Table */}
           <div className="mt-6 bg-gray-900/80 border border-gray-800 rounded-2xl overflow-hidden">
             {loading ? (
               <div className="p-12 text-center text-gray-400 text-sm animate-pulse">

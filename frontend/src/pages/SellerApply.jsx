@@ -93,7 +93,6 @@ function SellerApply() {
     );
   }
 
-  // Already Approved State
   if (profileData?.status === "approved") {
     return (
       <div className="min-h-screen bg-slate-900 text-white pt-28 px-4 flex justify-center">
@@ -116,7 +115,6 @@ function SellerApply() {
     );
   }
 
-  // Pending Under Review State
   if (profileData?.status === "pending") {
     return (
       <div className="min-h-screen bg-slate-900 text-white pt-28 px-4 flex justify-center">

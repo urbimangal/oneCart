@@ -14,5 +14,4 @@ function Product() {
     </div>
   )
 }
-//[#0d201c]
 export default Product

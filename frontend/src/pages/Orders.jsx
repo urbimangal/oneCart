@@ -113,7 +113,6 @@ function Orders() {
                   key={order._id}
                   className="bg-[#1c2e32]/80 border border-gray-800 rounded-2xl overflow-hidden shadow-xl"
                 >
-                  {/* Order Header */}
                   <div className="p-4 md:p-6 bg-[#162528] border-b border-gray-800/80 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="flex items-center gap-3">
@@ -146,7 +145,6 @@ function Orders() {
                     </div>
                   </div>
 
-                  {/* Vendor Packages / Sub-Orders */}
                   <div className="p-4 md:p-6 flex flex-col gap-6">
                     {order.subOrders && order.subOrders.length > 0 ? (
                       order.subOrders.map((sub, idx) => (
@@ -171,7 +169,6 @@ function Orders() {
                             </div>
                           </div>
 
-                          {/* Items in this vendor package */}
                           <div className="flex flex-col gap-3">
                             {sub.items?.map((item, i) => (
                               <div key={i} className="flex items-center gap-4">

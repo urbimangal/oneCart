@@ -21,34 +21,21 @@ const uploadFields = upload.fields([
   { name: "image4", maxCount: 1 },
 ]);
 
-// -------------------------------------------------------------
-// PUBLIC ROUTES
-// -------------------------------------------------------------
-// Storefront product catalog (search, filter, sort, paginate)
 productRoutes.get("/", listProduct);
-productRoutes.get("/list", listProduct); // Backward compatibility for existing frontend
+productRoutes.get("/list", listProduct);
 
-// Single product details
 productRoutes.get("/:id", getProductById);
 
-// -------------------------------------------------------------
-// SELLER / ADMIN PROTECTED ROUTES
-// -------------------------------------------------------------
-// Get authenticated seller's own products
 productRoutes.get("/seller/my-products", authenticate, verifyApprovedSeller, getMyProducts);
 
-// Create product (Authorized Seller or Admin)
 productRoutes.post("/", authenticate, verifyApprovedSeller, uploadFields, addProduct);
-productRoutes.post("/addProduct", authenticate, verifyApprovedSeller, uploadFields, addProduct); // Backward compatibility
+productRoutes.post("/addProduct", authenticate, verifyApprovedSeller, uploadFields, addProduct);
 
-// Update product (Strict Server-Side Ownership Check)
 productRoutes.put("/:id", authenticate, verifyApprovedSeller, uploadFields, updateProduct);
 
-// Quick stock / inventory adjustment
 productRoutes.patch("/:id/stock", authenticate, verifyApprovedSeller, updateProductStock);
 
-// Delete product (Strict Server-Side Ownership Check)
 productRoutes.delete("/:id", authenticate, authorize("admin", "seller"), removeProduct);
-productRoutes.post("/remove/:id", authenticate, authorize("admin", "seller"), removeProduct); // Backward compatibility
+productRoutes.post("/remove/:id", authenticate, authorize("admin", "seller"), removeProduct);
 
 export default productRoutes;

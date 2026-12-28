@@ -1,306 +1,378 @@
-# OneCart: Multi-Vendor E-Commerce Marketplace
+# OneCart – Multi-Vendor E-Commerce Marketplace
 
-> A thoroughly audited, tested, and secure MERN stack multi-vendor marketplace platform featuring Role-Based Access Control (RBAC), multi-tenant vendor isolation, atomic inventory reservations, parent/sub-order splitting, Razorpay payment gateway integration with timing-safe signature verification, idempotent webhook processing, and dedicated executive analytics dashboards.
+A full-stack multi-vendor e-commerce marketplace built with the MERN stack. Customers can browse and purchase products from multiple independent vendors in a single checkout, sellers get an isolated dashboard to manage their products and sub-orders, and administrators oversee seller onboarding, catalog moderation, and platform analytics.
 
 ---
 
-## 1. System Architecture
+## Table of Contents
 
-OneCart operates as a modular multi-vendor commerce platform serving three distinct user roles across two client applications and a centralized REST API backend.
+- [Key Features](#key-features)
+- [Technology Stack](#technology-stack)
+- [User Roles & Capabilities](#user-roles--capabilities)
+- [Architecture Overview](#architecture-overview)
+- [Project Structure](#project-structure)
+- [Environment Variable Configuration](#environment-variable-configuration)
+- [Installation & Setup](#installation--setup)
+- [API Overview](#api-overview)
+- [Security & Reliability Highlights](#security--reliability-highlights)
+- [Testing](#testing)
+- [Screenshots](#screenshots)
+- [Known Limitations](#known-limitations)
+
+---
+
+## Key Features
+
+- **Multi-Vendor Order Splitting**: Splits a single customer checkout into a parent `Order` and independent per-vendor `SubOrder` records while preserving historical price and product snapshots.
+- **Role-Based Access Control (RBAC)**: Strict authentication and authorization middleware for `customer`, `seller` (pending/approved/rejected/suspended), and `admin` roles using HTTP-only JWT cookies (with Bearer token support).
+- **Atomic Inventory Management**: Conditional `$inc` stock decrements prevent overselling under concurrent checkouts, with compensating rollback on failures and atomic order/sub-order cancellation guards.
+- **Razorpay Payments & Idempotent Webhooks**: Server-side amount computation in paise, timing-safe HMAC-SHA256 signature verification, cross-order replay protection, and deduplicated webhook event processing.
+- **Firebase Google Sign-In**: Frontend obtains a Firebase ID token and the backend verifies it via the Firebase Admin SDK, preventing client-side identity spoofing.
+- **Cloudinary Media Uploads**: Product image uploads validated by both MIME type and file extension (JPEG, PNG, WEBP, AVIF, max 5MB) and stored in Cloudinary.
+- **Transactional Email & Password Reset**: Non-blocking Nodemailer dispatch with HTML-escaped responsive templates, retry logic, deduplication keys, and SHA-256 hashed 15-minute password reset tokens.
+- **Vendor & Admin Analytics**: MongoDB aggregation pipelines for date-filtered revenue trends, order status breakdowns, inventory health, and top-performing sellers/products.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Customer & Seller Frontend** | React 19, Vite, React Router 7, Tailwind CSS v4, Axios, Firebase Web Auth |
+| **Admin Portal** | React 19, Vite, React Router 7, Tailwind CSS v4, Axios |
+| **Backend API** | Node.js, Express 5, Mongoose 9, JWT, bcryptjs, validator |
+| **Database** | MongoDB (Atlas replica set recommended; standalone fallback supported) |
+| **Media & Integrations** | Cloudinary, Razorpay, Firebase Admin SDK, Nodemailer |
+| **Security Middleware** | Helmet, CORS allowlist, express-rate-limit, cookie-parser, Multer |
+| **Testing** | Custom Node.js integration suites with `mongodb-memory-server` |
+
+---
+
+## User Roles & Capabilities
+
+### Customer
+- Register and log in via email/password or Google Sign-In (Firebase).
+- Request and complete password reset via expiring email link (`/reset-password/:token`).
+- Browse collections, view product details, search, filter, and sort products.
+- Manage a persistent server-backed shopping cart (size & quantity, stock-checked).
+- Checkout using Cash on Delivery (COD) or Razorpay online payment.
+- View order history with per-vendor sub-order fulfillment statuses and tracking numbers.
+- Cancel eligible orders before shipment (inventory automatically restored).
+
+### Seller
+- Apply to become a vendor (`/seller/apply`) with store and business details.
+- Re-submit applications after rejection and track approval status.
+- Access the Seller Dashboard (`/seller/dashboard`) once approved by an admin.
+- Create, update, adjust stock, and delete only their own products (enforced server-side).
+- View only sub-orders containing their products and advance fulfillment status (`pending` → `processing` → `shipped` → `delivered`, or `cancelled`).
+- Inspect seller-scoped revenue trends, top-selling products, order counts, and low-stock/out-of-stock inventory metrics.
+
+### Admin
+- Sign in through the dedicated Admin Portal (`admin/`).
+- View platform GMV, order counts, average order value, payment breakdown, revenue trend, and top sellers.
+- Review seller applications: approve (elevates role to `seller`), reject (with reason), or suspend vendors.
+- Add platform products (with images, sizes, price, initial stock) and moderate any product status (`active`, `draft`, `out_of_stock`, `archived`) or delete listings.
+- Manage categories and inspect platform-wide orders across all vendors.
+
+---
+
+## Architecture Overview
 
 ```mermaid
 flowchart TD
-    subgraph Clients["Frontend Clients"]
-        CUST["Customer Storefront & Checkout<br/>(React 19 + Tailwind v4 + Vite)"]
-        SELLER["Seller Command Center<br/>(React 19 + Tailwind v4 + Vite)"]
-        ADMIN["Executive Admin Portal<br/>(React 19 + Tailwind v4 + Vite)"]
+    subgraph Clients["Frontend Apps (React 19 + Vite)"]
+        CUST["Storefront & Seller Dashboard\nfrontend/ (port 5173)"]
+        ADMIN["Admin Portal\nadmin/ (port 5174)"]
     end
 
-    subgraph Security["API Gateway & Security Layer"]
-        HELMET["Helmet HTTP Security Headers"]
-        RATELIMIT["Rate Limiting (auth & checkout)"]
-        CORS["Strict Whitelisted CORS"]
-        AUTH["JWT & RBAC Middleware<br/>(authenticate, authorize, verifyApprovedSeller)"]
-        ERRORS["Centralized Global Error Handler"]
+    subgraph API["Backend API (Express 5, port 8000)"]
+        SEC["Helmet · CORS · Rate Limiting · Multer"]
+        AUTH["JWT Auth · RBAC · Approved Seller Check"]
+        CTRL["Controllers\nAuth · Product · Category · Cart · Order · Payment · Seller · Admin"]
+        MAIL["Async Email Service\n(Nodemailer + Deduplication + Retries)"]
     end
 
-    subgraph Services["Core Backend Services (Express 5.x)"]
-        CATALOG["Catalog & Inventory Engine<br/>(Full-text Search, Stock Management)"]
-        ORDER_SPLIT["Order Splitting Engine<br/>(Atomic Decrements, Sub-Order Generation)"]
-        PAYMENT["Payment Reconciliation<br/>(Razorpay SDK, HMAC-SHA256, Idempotent Webhooks)"]
-        ANALYTICS["Analytics Aggregation Engine<br/>(Isolated Seller & Platform Pipelines)"]
+    subgraph Infra["External Services & Storage"]
+        DB[("MongoDB")]
+        CLD[("Cloudinary")]
+        RZP[("Razorpay")]
+        FB[("Firebase Admin")]
+        SMTP[("SMTP / JSON Fallback")]
     end
 
-    subgraph Data["Data & Storage Infrastructure"]
-        MONGO[("MongoDB 8.x<br/>(Mongoose 9.x)")]:::db
-        CLOUDINARY[("Cloudinary CDN<br/>(Product Image Storage)")]:::cdn
-        RZP[("Razorpay Gateway API<br/>(Test / Live Mode)")]:::api
-        FIREBASE[("Firebase Admin SDK<br/>(Verified Google OAuth ID Tokens)")]:::auth
-    end
+    CUST --> SEC
+    ADMIN --> SEC
+    SEC --> AUTH --> CTRL
+    CTRL --> DB
+    CTRL --> CLD
+    CTRL --> RZP
+    AUTH --> FB
+    CTRL --> MAIL --> SMTP
+```
 
-    CUST --> HELMET
-    SELLER --> HELMET
-    ADMIN --> HELMET
-    HELMET --> RATELIMIT --> CORS --> AUTH --> ERRORS
-    ERRORS --> CATALOG
-    ERRORS --> ORDER_SPLIT
-    ERRORS --> PAYMENT
-    ERRORS --> ANALYTICS
+### Multi-Vendor Checkout Flow
 
-    CATALOG --> MONGO
-    CATALOG --> CLOUDINARY
-    ORDER_SPLIT --> MONGO
-    PAYMENT --> RZP
-    PAYMENT --> MONGO
-    AUTH --> FIREBASE
-    ANALYTICS --> MONGO
+1. Client calls `POST /api/orders/checkout` with shipping address, payment method (`COD` or `Razorpay`), and cart items.
+2. Server validates ObjectIDs, positive integer quantities (max 50/item), and payment method.
+3. Server ignores any client-supplied prices and atomically decrements stock in MongoDB (`stock >= qty`). If any item fails, previous reservations are rolled back (or transaction aborted on replica sets).
+4. Server computes `itemsPrice`, flat ₹40 `shippingPrice`, and `totalPrice`, creates one parent `Order`, and splits items into one `SubOrder` per vendor.
+5. For Razorpay orders, a gateway order is created in integer paise and verified later via `verify-signature` and/or `webhook` using timing-safe HMAC-SHA256 comparison.
+6. Customer cart is cleared and an order confirmation email is dispatched asynchronously.
 
-    classDef db fill:#001e2b,stroke:#00ed64,stroke-width:2px,color:#fff;
-    classDef cdn fill:#1a192b,stroke:#3448c5,stroke-width:2px,color:#fff;
-    classDef api fill:#1b1b1b,stroke:#0c83ff,stroke-width:2px,color:#fff;
-    classDef auth fill:#2a1a00,stroke:#ffa000,stroke-width:2px,color:#fff;
+---
+
+## Project Structure
+
+```text
+oneCart/
+├── backend/
+│   ├── config/          # MongoDB, Cloudinary, Firebase Admin, Razorpay, JWT helpers
+│   ├── controller/      # Route handlers (auth, user, product, category, cart, order, payment, seller, admin)
+│   ├── middleware/      # JWT authentication, RBAC, approved-seller verification, Multer uploads
+│   ├── model/           # Mongoose schemas (User, SellerProfile, Product, Category, Order, SubOrder, PaymentTransaction, WebhookEvent)
+│   ├── routes/          # Express route definitions
+│   ├── services/        # Nodemailer dispatch engine & HTML-escaped templates
+│   ├── test/            # 7 automated test suites + runAllTests.js + testHelper.js
+│   ├── .env.example
+│   └── index.js         # App entrypoint, middleware, routing, error handler, graceful shutdown
+├── frontend/            # Customer storefront & Seller dashboard (React + Vite + Tailwind)
+│   ├── src/
+│   │   ├── component/   # Reusable UI components (Nav, Footer, Card, CartTotal, Hero, etc.)
+│   │   ├── context/     # AuthContext, UserContext, ShopContext
+│   │   └── pages/       # Home, Collections, ProductDetail, Cart, PlaceOrder, Orders, Login, Registration, ResetPassword, SellerApply, SellerDashboard
+│   ├── utils/           # Firebase web app configuration (env-driven)
+│   └── .env.example
+├── admin/               # Admin Portal (React + Vite + Tailwind)
+│   ├── src/
+│   │   ├── component/   # Nav, Sidebar
+│   │   ├── context/     # AuthContext, AdminContext
+│   │   └── pages/       # Home (Analytics), Sellers, Add, Lists, Orders, Login
+│   └── .env.example
+├── .env.example
+├── .gitignore
+└── README.md
 ```
 
 ---
 
-## 2. Multi-Vendor Order Splitting Engine
+## Environment Variable Configuration
 
-When a customer checks out a cart containing items from multiple independent vendors, OneCart creates a consolidated **Parent Order** for payment and tracking, while atomically partitioning items into vendor-specific **Sub-Orders**.
+Copy each `.env.example` file to `.env` inside the same directory and fill in your values. Never commit `.env` files.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Customer
-    participant API as Order Controller
-    participant DB as MongoDB
-    actor SellerA as Vendor A
-    actor SellerB as Vendor B
+### Backend (`backend/.env`)
 
-    Customer->>API: POST /api/orders/checkout (Items from Vendor A & B)
-    Note over API: 1. Strict server-side validation (ObjectIDs, positive integers, max 50 qty)
-    Note over API: 2. Server-side price & stock verification
-    loop For each item in cart
-        API->>DB: Product.findOneAndUpdate({ _id, stock: { $gte: qty } }, { $inc: { stock: -qty } })
-        Note over API,DB: If stock fails: rollback all previously reserved items
-    end
-    Note over API: 3. Calculate true server-side itemsPrice + flat ₹40 shipping
-    API->>DB: Order.create(Parent Order: ₹8,040)
-    API->>DB: SubOrder.create(Vendor A Sub-Order: ₹6,000)
-    API->>DB: SubOrder.create(Vendor B Sub-Order: ₹2,040)
-    API->>DB: User.findByIdAndUpdate(Clear persistent cart)
-    API->>Customer: 201 Created (Parent Order & Sub-Orders)
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `PORT` | No | Server port (defaults to `8000`) |
+| `NODE_ENV` | Yes | `development`, `test`, or `production` |
+| `MONGODB_URL` | Yes | MongoDB connection URI |
+| `JWT_SECRET` | Yes | Strong secret key (32+ chars) for signing JWTs |
+| `ADMIN_EMAIL` | Yes | Admin login email |
+| `ADMIN_PASSWORD` | Yes | Admin login password |
+| `CLOUDINARY_NAME` | Prod | Cloudinary cloud name |
+| `CLOUDINARY_API_KEY` | Prod | Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Prod | Cloudinary API secret |
+| `RAZORPAY_KEY_ID` | Prod | Razorpay key ID (`rzp_test_...` or `rzp_live_...`) |
+| `RAZORPAY_KEY_SECRET` | Prod | Razorpay key secret |
+| `RAZORPAY_WEBHOOK_SECRET` | Prod | Razorpay webhook signing secret |
+| `ALLOW_PAYMENT_SIMULATION` | No | Keep `false` in production; `true` allows local simulation |
+| `FIREBASE_PROJECT_ID` | Optional | Firebase project ID for verifying Google ID tokens |
+| `FIREBASE_SERVICE_ACCOUNT_KEY` | Optional | Service account JSON string (alternative to ADC) |
+| `FRONTEND_URL` | Yes | Allowed origin for storefront/seller app |
+| `ADMIN_URL` | Yes | Allowed origin for admin app |
+| `ALLOWED_ORIGINS` | Optional | Comma-separated additional CORS origins |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Optional | SMTP credentials; omitted values fall back to safe JSON transport in dev/test |
 
-    Note over SellerA,SellerB: Multi-Tenant Data Isolation
-    SellerA->>API: GET /api/sellers/orders (Authenticated as Vendor A)
-    API->>SellerA: Returns ONLY Vendor A's Sub-Order
-    SellerB->>API: GET /api/sellers/orders (Authenticated as Vendor B)
-    API->>SellerB: Returns ONLY Vendor B's Sub-Order
+### Frontend (`frontend/.env`)
+
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `VITE_SERVER_URL` | Yes | Backend API base URL (e.g. `http://localhost:8000`) |
+| `VITE_RAZORPAY_KEY_ID` | For Razorpay | Public Razorpay Key ID (Test/Live) |
+| `VITE_FIREBASE_APIKEY` | For Google Login | Firebase web API key |
+| `VITE_FIREBASE_AUTH_DOMAIN` | For Google Login | Firebase auth domain |
+| `VITE_FIREBASE_PROJECT_ID` | For Google Login | Firebase project ID |
+| `VITE_FIREBASE_STORAGE_BUCKET` | For Google Login | Firebase storage bucket |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | For Google Login | Firebase messaging sender ID |
+| `VITE_FIREBASE_APP_ID` | For Google Login | Firebase web app ID |
+| `VITE_FIREBASE_MEASUREMENT_ID` | Optional | Firebase analytics measurement ID |
+
+### Admin (`admin/.env`)
+
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `VITE_SERVER_URL` | Yes | Backend API base URL (e.g. `http://localhost:8000`) |
+
+---
+
+## Installation & Setup
+
+### Prerequisites
+- Node.js 18+ (20+ recommended)
+- MongoDB (local instance or MongoDB Atlas URI)
+- Git
+
+### 1. Clone and install dependencies
+```bash
+git clone <repository_url>
+cd oneCart
+
+npm --prefix backend install
+npm --prefix frontend install
+npm --prefix admin install
+```
+
+### 2. Configure environment files
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+cp admin/.env.example admin/.env
+```
+Update the copied `.env` files with your database URI, secrets, and optional service credentials.
+
+### 3. Run in development
+Open three terminals:
+```bash
+npm --prefix backend run dev     # http://localhost:8000
+npm --prefix frontend run dev    # http://localhost:5173
+npm --prefix admin run dev       # http://localhost:5174
+```
+
+### 4. Production build
+```bash
+npm --prefix frontend run build
+npm --prefix admin run build
+npm --prefix backend start
 ```
 
 ---
 
-## 3. Role-Based Access Control (RBAC) Matrix
+## API Overview
 
-| Capability | Customer | Seller (Pending) | Seller (Approved) | Administrator |
-| :--- | :---: | :---: | :---: | :---: |
-| Browse Catalog & Full-Text Search | Yes | Yes | Yes | Yes |
-| Persistent Cart & Checkout | Yes | Yes | Yes | Yes |
-| Apply for Vendor Account | Yes | Status Review | Already Approved | N/A |
-| Access Seller Command Center | No | Blocked (403) | Yes | Read-Only Inspection |
-| Product CRUD (Own Catalog) | No | Blocked (403) | Yes | Yes |
-| Modify Other Sellers' Products | Blocked (403) | Blocked (403) | Blocked (403) | Yes (Moderation) |
-| Update Sub-Order Fulfillment | No | No | Own Orders Only | Yes |
-| View Seller Analytics | No | No | Own Store Data Only | Platform-Wide |
-| Review / Approve Seller Applications | Blocked (403) | Blocked (403) | Blocked (403) | Yes |
-| Suspend / Reactivate Vendors | Blocked (403) | Blocked (403) | Blocked (403) | Yes |
-
----
-
-## 4. Key Engineering & Security Highlights
-
-### Razorpay Payment Integration & Security
-- **Backend Authority**: Order amount is strictly calculated on the server from `order.totalPrice` in MongoDB; amounts submitted by the frontend are never trusted.
-- **Fail-Closed Configuration**: In production, missing `RAZORPAY_KEY_SECRET` or `RAZORPAY_WEBHOOK_SECRET` immediately rejects payment verification and webhook processing. Hardcoded dummy keys are completely removed.
-- **Explicit Test Simulation**: Payment simulation is permitted only when explicitly enabled via `ALLOW_PAYMENT_SIMULATION=true` or in automated test environments (`NODE_ENV=test`).
-- **Timing-Safe Cryptographic Verification**: Payment signatures are validated using constant-time buffer comparison (`crypto.timingSafeEqual`) to prevent timing side-channel attacks.
-- **Mismatched Order Hijacking Prevention**: `verify-signature` strictly verifies that the submitted `razorpayOrderId` matches the order's registered payment session.
-- **Idempotent Webhook Processing**: Webhook events are deduplicated via unique `eventId` indexing. Events are marked as `processing` before execution and only transitioned to `processed` upon successful completion. Failed webhook processing records error details and permits retry redelivery.
-
-### Google Authentication via Firebase Admin SDK
-- Frontend retrieves a cryptographic Firebase ID token (`user.getIdToken()`) upon Google popup completion and transmits the token to `/api/auth/googleLogin`.
-- The backend validates the ID token using the Firebase Admin SDK (`admin.auth().verifyIdToken()`).
-- The backend never trusts raw name or email fields submitted in request bodies.
-- Accounts created via Google authentication are strictly assigned the `customer` role and cannot automatically gain seller or admin privileges.
-
-### Database Connection & Reliability
-- The HTTP server starts accepting traffic **only after** a successful database connection is established.
-- Missing database configuration triggers an immediate process exit rather than running in a degraded state.
-- Graceful shutdown handles `SIGINT` and `SIGTERM` signals, closing the HTTP server and database connection cleanly.
-- Multi-document transactions (`session.startTransaction()`) are utilized where supported (MongoDB Atlas replica sets), with compensating rollback logic applied when running on standalone instances.
-- Comprehensive request validation enforces valid ObjectIDs, integer quantities, and a maximum cap of 50 units per item.
-
-### Security Middleware & Hardening
-- **Helmet**: Secures HTTP response headers with strict Cross-Origin Resource Policy.
-- **CORS Whitelist**: Strictly validates incoming request origins in production against configured `FRONTEND_URL` and `ADMIN_URL` domains.
-- **Rate Limiting**: Throttles sensitive authentication and checkout routes to mitigate credential stuffing and brute-force abuse.
-- **Sanitized Error Responses**: Internal server error stack traces are suppressed in production environments.
-
----
-
-## 5. REST API Reference
-
-### Authentication & Users (`/api/auth`, `/api/user`)
+### Auth & Users (`/api/auth`, `/api/user`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/registration` | Public | Register new customer account (`role: 'customer'`) |
-| `POST` | `/api/auth/login` | Public | Universal login with bcrypt comparison & JWT issuance |
-| `POST` | `/api/auth/adminLogin` | Public | Administrator login with credential validation & status check |
-| `POST` | `/api/auth/googleLogin` | Public | Google login with Firebase ID token verification |
-| `POST` | `/api/auth/logout` | Authenticated | Clears authentication cookies |
-| `GET` | `/api/user/getCurrentUser` | Authenticated | Retrieves current user profile |
+| `POST` | `/api/auth/registration` | Public | Register a customer account (alias: `/register`) |
+| `POST` | `/api/auth/login` | Public | Authenticate user and set HTTP-only JWT cookie |
+| `POST` | `/api/auth/googleLogin` | Public | Verify Firebase ID token and sign in (alias: `/google`) |
+| `POST` | `/api/auth/adminLogin` | Public | Admin login with constant-time credential check (aliases: `/admin/login`, `/admin`) |
+| `POST` | `/api/auth/forgot-password` | Public | Generate expiring SHA-256 reset token and send email |
+| `POST` | `/api/auth/reset-password/:token` | Public | Reset password using valid token |
+| `POST` | `/api/auth/logout` | Authenticated | Clear auth cookie (also supports `GET`) |
+| `GET` | `/api/user/getCurrentUser` | Authenticated | Get logged-in user profile |
+| `GET` | `/api/user/getAdmin` | Admin | Verify and return admin session info |
 
-### Multi-Vendor Catalog (`/api/products`, `/api/product`)
+### Products & Categories (`/api/products`, `/api/product`, `/api/categories`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/products` | Public | Search, multi-field filtering, sorting & pagination |
-| `GET` | `/api/products/:id` | Public | Product details with seller store profile population |
-| `POST` | `/api/products` | Approved Seller | Create new product with Cloudinary image upload |
-| `PUT` | `/api/products/:id` | Seller (Owner) / Admin | Update product with server-side ownership enforcement |
-| `DELETE` | `/api/products/:id` | Seller (Owner) / Admin | Remove product with server-side ownership enforcement |
-| `GET` | `/api/products/seller/my-products` | Approved Seller | List only products owned by authenticated seller |
+| `GET` | `/api/products` | Public | Search, filter (`category`, `subCategory`, `minPrice`, `maxPrice`, `seller`, `inStock`, `bestSeller`), sort, paginate |
+| `GET` | `/api/product/list` | Public | Legacy catalog listing endpoint (returns array when unpaginated) |
+| `GET` | `/api/products/:id` | Public | Product details with public store profile |
+| `GET` | `/api/products/seller/my-products` | Approved Seller | Authenticated seller's own products |
+| `POST` | `/api/products` | Approved Seller / Admin | Create product with image upload (alias: `/api/product/addProduct`) |
+| `PUT` | `/api/products/:id` | Owner / Admin | Update product |
+| `PATCH` | `/api/products/:id/stock` | Owner / Admin | Adjust product stock quantity |
+| `DELETE` | `/api/products/:id` | Owner / Admin | Delete product and Cloudinary assets |
+| `GET` | `/api/categories` | Public | List active categories |
+| `POST` / `PUT` / `DELETE` | `/api/categories` / `/:id` | Admin | Manage product categories |
 
 ### Cart & Orders (`/api/cart`, `/api/orders`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/cart/add` | Authenticated | Add item and size to persistent cart |
-| `POST` | `/api/cart/get` | Authenticated | Retrieve customer's persistent shopping cart |
-| `POST` | `/api/cart/update` | Authenticated | Update quantity or remove item from cart |
-| `POST` | `/api/orders/checkout` | Customer | Atomic inventory reservation, order splitting & checkout |
-| `GET` | `/api/orders/my-orders` | Customer | Order history with vendor sub-order breakdown |
-| `GET` | `/api/orders/:id` | Owner / Admin | Detailed parent order and sub-orders status |
-| `PUT` | `/api/orders/:id/cancel` | Owner / Admin | Cancel order and restore inventory (if not dispatched) |
+| `GET` | `/api/cart` | Authenticated | Detailed cart grouped by vendor with subtotals (alias: `/details`) |
+| `POST` | `/api/cart/get` | Authenticated | Legacy raw cart map |
+| `POST` | `/api/cart/add` | Authenticated | Add item to cart (alias: `/items`) |
+| `POST` | `/api/cart/update` | Authenticated | Update quantity or remove item (alias: `PUT /items`) |
+| `DELETE` | `/api/cart` | Authenticated | Clear cart |
+| `POST` | `/api/orders/checkout` | Authenticated | Reserve stock atomically, split by vendor, create order (aliases: `/cod`, `/create`) |
+| `GET` | `/api/orders/my-orders` | Authenticated | Logged-in customer's orders with sub-orders |
+| `GET` | `/api/orders/:id` | Owner / Admin | Fetch a specific order |
+| `PUT` | `/api/orders/:id/cancel` | Owner / Admin | Atomically cancel order before dispatch and restore stock |
 
 ### Payments (`/api/payments`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/payments/create-order` | Order Owner / Admin | Creates Razorpay order in paise derived from DB |
-| `POST` | `/api/payments/verify-signature` | Order Owner / Admin | Validates HMAC-SHA256 signature and captures payment |
-| `POST` | `/api/payments/webhook` | Gateway Service | Validates raw-body webhook signature and syncs orders |
-| `GET` | `/api/payments/status/:orderId` | Order Owner / Admin | Payment transaction audit trail & status |
+| `POST` | `/api/payments/create-order` | Order Owner / Admin | Create Razorpay order using DB-computed total |
+| `POST` | `/api/payments/verify-signature` | Order Owner / Admin | Timing-safe HMAC-SHA256 verification and status sync |
+| `POST` | `/api/payments/webhook` | Razorpay | Verified, idempotent webhook handler (`payment.captured`, `order.paid`, `payment.failed`) |
+| `GET` | `/api/payments/status/:orderId` | Order Owner / Admin | Order payment status and transaction log |
 
-### Seller Operations (`/api/sellers`)
+### Seller & Admin (`/api/sellers`, `/api/admin`)
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/sellers/apply` | Customer | Submit onboarding seller application |
-| `GET` | `/api/sellers/profile` | Authenticated | Current user seller application status & profile |
-| `GET` | `/api/sellers/orders` | Approved Seller | View vendor sub-orders with status & pagination |
-| `PUT` | `/api/sellers/orders/:id/status` | Seller (Owner) / Admin | Update package fulfillment (`shipped`, tracking number) |
-| `GET` | `/api/sellers/analytics` | Approved Seller | Real-time sales, inventory telemetry & top products |
-
-### Admin Operations (`/api/admin`)
-| Method | Endpoint | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/admin/analytics` | Admin Only | Platform GMV, orders distribution & vendor leaderboard |
-| `GET` | `/api/admin/sellers` | Admin Only | List seller applications with status filtering |
-| `PUT` | `/api/admin/sellers/:id/approve` | Admin Only | Approve vendor application and elevate role to seller |
-| `PUT` | `/api/admin/sellers/:id/reject` | Admin Only | Reject vendor application with recorded reason |
-| `PUT` | `/api/admin/sellers/:id/suspend` | Admin Only | Suspend approved vendor account |
-| `GET` | `/api/admin/products` | Admin Only | Moderate catalog listings across all vendors |
-| `PUT` | `/api/admin/products/:id/status` | Admin Only | Update product status (`active`, `draft`, `archived`) |
-| `GET` | `/api/admin/orders` | Admin Only | Platform-wide orders oversight |
+| `POST` | `/api/sellers/apply` | Authenticated | Submit or re-submit seller application |
+| `GET` | `/api/sellers/profile` | Authenticated | View seller application/profile status |
+| `GET` | `/api/sellers/dashboard` | Approved Seller | Seller portal welcome & profile summary |
+| `GET` | `/api/sellers/analytics` | Approved Seller | Seller-scoped revenue, trends, inventory, and top products |
+| `GET` | `/api/sellers/orders` | Approved Seller | List seller's own sub-orders |
+| `GET` | `/api/sellers/orders/:id` | Owner / Admin | View single sub-order |
+| `PUT` | `/api/sellers/orders/:id/status` | Owner / Admin | Update fulfillment status with transition validation |
+| `GET` | `/api/admin/analytics` | Admin | Platform GMV, order/payment breakdowns, leaderboard |
+| `GET` | `/api/admin/sellers` | Admin | List seller applications (filterable by status) |
+| `GET` | `/api/admin/sellers/:id` | Admin | View seller application details |
+| `PUT` | `/api/admin/sellers/:id/approve` | Admin | Approve seller and elevate role to `seller` |
+| `PUT` | `/api/admin/sellers/:id/reject` | Admin | Reject seller application with reason |
+| `PUT` | `/api/admin/sellers/:id/suspend` | Admin | Suspend approved vendor |
+| `GET` | `/api/admin/products` | Admin | List all products across vendors |
+| `PUT` | `/api/admin/products/:id/status` | Admin | Moderate product status |
+| `DELETE` | `/api/admin/products/:id` | Admin | Delete any product |
+| `GET` | `/api/admin/orders` | Admin | View all platform orders |
 
 ---
 
-## 6. Local Setup Instructions
+## Security & Reliability Highlights
 
-### Prerequisites
-- Node.js 18+ or 20+
-- MongoDB 6.0+ (local instance or MongoDB Atlas connection string)
-- Git
+- **Fail-closed startup & secrets**: Missing `JWT_SECRET` aborts production startup; Razorpay/Cloudinary/Firebase mock paths are disabled in production.
+- **Constant-time verification**: Admin credential comparison and Razorpay payment/webhook HMAC-SHA256 checks use `crypto.timingSafeEqual`.
+- **Rate limiting**: Applied across login, registration, Google auth, admin login, password reset, checkout, and payment endpoints (disabled only when `NODE_ENV=test`).
+- **Input & query hardening**: Regex metacharacters escaped in search/uniqueness queries, pagination clamped (`limit <= 100`), MIME + extension allowlist on image uploads, prototype-pollution keys blocked on cart sizes, strict `typeof` string checks on auth inputs, and HTML escaping in email templates.
+- **Privacy protection**: Public product listings and customer order responses omit sellers' personal email addresses.
+- **Concurrency safety**: Conditional atomic updates prevent double stock restoration on concurrent order/sub-order cancellations and prevent webhook duplicate processing via unique `eventId` (with SHA-256 raw-body fallback).
 
-### 1. Clone & Install Dependencies
-```bash
-# Clone the repository
-git clone <repository_url>
-cd oneCart
+---
 
-# Install backend dependencies
-cd backend
-npm install
+## Testing
 
-# Install customer & seller frontend dependencies
-cd ../frontend
-npm install
+All 7 backend integration suites use isolated in-memory MongoDB instances (`mongodb-memory-server`) so no local MongoDB installation is required:
 
-# Install admin dashboard dependencies
-cd ../admin
-npm install
-```
-
-### 2. Configure Environment Files
-Copy the example files and configure your local settings:
-
-```bash
-# Backend configuration
-cp backend/.env.example backend/.env
-
-# Frontend configuration
-cp frontend/.env.example frontend/.env
-
-# Admin configuration
-cp admin/.env.example admin/.env
-```
-
-Ensure `backend/.env` contains your database connection string and authentication secrets:
-```env
-PORT=8000
-NODE_ENV=development
-MONGODB_URL=mongodb://127.0.0.1:27017/onecart
-JWT_SECRET=your_super_secret_jwt_key_min_32_characters
-ADMIN_EMAIL=admin@onecart.com
-ADMIN_PASSWORD=AdminPassword123!
-ALLOW_PAYMENT_SIMULATION=true
-```
-
-### 3. Run Automated Test Suites
-Run the master test runner to verify all functionality:
 ```bash
 npm --prefix backend test
 ```
 
-### 4. Start Development Servers
-In separate terminal sessions:
+Included suites (`backend/test/runAllTests.js`):
+1. `phase1Test.js` — RBAC, JWT validation, and authentication
+2. `phase2Test.js` — Multi-vendor catalog, IDOR protection, moderation, search/pagination
+3. `phase3Test.js` — Cart management, order splitting, stock concurrency, cancellations
+4. `phase4Test.js` — Razorpay order creation, signature verification, webhook idempotency, COD
+5. `phase5Test.js` — Seller & admin analytics isolation and aggregations
+6. `phase6AuditRepairsTest.js` — Firebase auth verification, strict checkout validation, admin controls
+7. `phase7NotificationTest.js` — Email template rendering, async dispatch, deduplication, password reset tokens
+
+Lint and build checks:
 ```bash
-# Terminal 1: Backend API (port 8000)
-npm --prefix backend run dev
-
-# Terminal 2: Customer & Seller Storefront (port 5173)
-npm --prefix frontend run dev
-
-# Terminal 3: Executive Admin Portal (port 5174)
-npm --prefix admin run dev
+npm --prefix frontend run lint && npm --prefix frontend run build
+npm --prefix admin run lint && npm --prefix admin run build
 ```
 
 ---
 
-## 7. Automated Test Verification Results
+## Screenshots
 
-All test suites execute against isolated local MongoDB instances with full HTTP request/response validation:
+Add screenshots of your running application under `docs/screenshots/` and update the links below:
 
-| Test Suite | Assertions | Status | Duration |
-| :--- | :---: | :---: | :---: |
-| **Phase 1: RBAC & Authentication** | 42 | PASSED | ~5s |
-| **Phase 2: Multi-Vendor Catalog & Moderation** | 55 | PASSED | ~6s |
-| **Phase 3: Multi-Vendor Cart & Order Splitting** | 45 | PASSED | ~5s |
-| **Phase 4: Razorpay Signatures, Webhooks & Idempotency** | 48 | PASSED | ~5s |
-| **Phase 5: Seller & Admin Analytics & Dashboards** | 39 | PASSED | ~5s |
-| **Phase 6: Audit Repairs, Security Hardening & Admin Controls** | 39 | PASSED | ~5s |
-| **Total** | **268 / 268** | **ALL PASSED** | **~31s** |
+| View | Preview |
+| :--- | :--- |
+| Storefront Home & Collections | `docs/screenshots/storefront.png` |
+| Cart & Multi-Vendor Checkout | `docs/screenshots/checkout.png` |
+| Customer Orders & Sub-Order Tracking | `docs/screenshots/orders.png` |
+| Seller Dashboard & Analytics | `docs/screenshots/seller-dashboard.png` |
+| Admin Analytics & Moderation Portal | `docs/screenshots/admin-portal.png` |
 
 ---
 
-## 8. Known Limitations & Production Deployment Considerations
+## Known Limitations
 
-1. **Email / SMS Dispatch**: Order confirmation and shipping update notifications are logged in status history and returned via REST APIs; transactional email delivery (e.g. SendGrid or AWS SES) requires plugging in an SMTP provider.
-2. **Currency Precision**: Currency handling is configured for Indian Rupees (INR) and calculated strictly in integer paise (`₹1 = 100 paise`). Multi-currency conversion requires integrating an exchange rate provider.
-3. **MongoDB Replica Set for Transactions**: True multi-document ACID transactions require a MongoDB replica set deployment (such as MongoDB Atlas). On standalone local MongoDB instances, the platform automatically falls back to atomic `$inc` updates with compensating rollback logic.
+- **Single Currency**: Pricing and Razorpay amounts are handled strictly in Indian Rupees (INR / paise).
+- **MongoDB Replica Set**: Multi-document transactions require a replica set (e.g. MongoDB Atlas). On standalone MongoDB instances, checkout automatically falls back to atomic `$inc` updates with compensating rollbacks.
+- **In-Memory Notification Logs/Dedup**: The email deduplication cache and recent notification ring buffer are stored in process memory and reset on server restart.
+- **Production Email Delivery**: Configure valid `SMTP_*` environment variables in `backend/.env` to deliver real emails (otherwise Nodemailer uses a JSON mock transport in development/test).

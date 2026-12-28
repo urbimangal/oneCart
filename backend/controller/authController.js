@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { generateToken } from "../config/token.js";
 import { verifyFirebaseIdToken } from "../config/firebase.js";
+import { notifyCustomerRegistration, notifyPasswordReset } from "../services/emailService.js";
 
 const getCookieOptions = () => ({
   httpOnly: true,
@@ -12,23 +13,25 @@ const getCookieOptions = () => ({
   maxAge: 7 * 24 * 60 * 60 * 1000,
 });
 
-/**
- * Customer Registration
- * Enforces role: 'customer' to strictly prevent privilege escalation.
- */
+const safeStringEquals = (a, b) => {
+  const hashA = crypto.createHash("sha256").update(String(a)).digest();
+  const hashB = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+};
+
 export const registration = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    if (!name || name.trim().length < 2) {
+    if (typeof name !== "string" || name.trim().length < 2) {
       return res.status(400).json({ success: false, message: "Name must be at least 2 characters long." });
     }
 
-    if (!email || !validator.isEmail(email)) {
+    if (typeof email !== "string" || !validator.isEmail(email)) {
       return res.status(400).json({ success: false, message: "Please enter a valid email address." });
     }
 
-    if (!password || password.length < 8) {
+    if (typeof password !== "string" || password.length < 8) {
       return res.status(400).json({ success: false, message: "Password must be at least 8 characters long." });
     }
 
@@ -40,7 +43,6 @@ export const registration = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // SECURITY: Force role to 'customer' regardless of any role field in req.body
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
@@ -51,6 +53,8 @@ export const registration = async (req, res) => {
 
     const token = generateToken(user._id, "customer");
     res.cookie("token", token, getCookieOptions());
+
+    notifyCustomerRegistration(user);
 
     return res.status(201).json({
       success: true,
@@ -70,14 +74,11 @@ export const registration = async (req, res) => {
   }
 };
 
-/**
- * Universal Login for Customers, Sellers, and Admins
- */
 export const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
       return res.status(400).json({ success: false, message: "Email and password are required." });
     }
 
@@ -117,10 +118,6 @@ export const login = async (req, res) => {
   }
 };
 
-/**
- * Logout
- * Clears authentication cookie
- */
 export const logout = async (req, res) => {
   try {
     res.clearCookie("token", getCookieOptions());
@@ -131,11 +128,6 @@ export const logout = async (req, res) => {
   }
 };
 
-/**
- * Google Login with Cryptographic Firebase ID Token Verification
- * The backend never trusts unverified email or name directly from req.body.
- * Never promotes users to admin or seller via Google Login.
- */
 export const googleLogin = async (req, res) => {
   try {
     const { idToken } = req.body;
@@ -147,7 +139,6 @@ export const googleLogin = async (req, res) => {
       });
     }
 
-    // Verify token using Firebase Admin SDK
     let verifiedPayload;
     try {
       verifiedPayload = await verifyFirebaseIdToken(idToken);
@@ -170,7 +161,6 @@ export const googleLogin = async (req, res) => {
     let user = await User.findOne({ email: normalizedEmail });
 
     if (!user) {
-      // New user registering via Google: strictly assigned 'customer' role
       const randomPassword = await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 10);
       user = await User.create({
         name: name?.trim() || "Google User",
@@ -179,8 +169,8 @@ export const googleLogin = async (req, res) => {
         role: "customer",
         status: "active",
       });
+      notifyCustomerRegistration(user);
     } else {
-      // Existing user logging in: NEVER automatically elevate or overwrite their role
       if (user.status === "suspended") {
         return res.status(403).json({
           success: false,
@@ -213,17 +203,11 @@ export const googleLogin = async (req, res) => {
   }
 };
 
-/**
- * Admin Login
- * Verifies against ADMIN_EMAIL and ADMIN_PASSWORD environment variables.
- * Protects bootstrap process and validates admin account status.
- * Never promotes an existing customer account to admin.
- */
 export const adminLogin = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email || !password) {
       return res.status(400).json({ success: false, message: "Admin email and password are required." });
     }
 
@@ -234,14 +218,14 @@ export const adminLogin = async (req, res) => {
       return res.status(500).json({ success: false, message: "Admin credentials are not configured on server." });
     }
 
-    if (email.toLowerCase().trim() !== adminEnvEmail || password !== adminEnvPassword) {
+    const emailMatch = safeStringEquals(email.toLowerCase().trim(), adminEnvEmail);
+    const passwordMatch = safeStringEquals(password, adminEnvPassword);
+    if (!emailMatch || !passwordMatch) {
       return res.status(401).json({ success: false, message: "Invalid administrator credentials." });
     }
 
-    // Check if an account with this email exists
     let adminUser = await User.findOne({ email: adminEnvEmail });
     if (!adminUser) {
-      // Initial bootstrap: create dedicated admin account
       const hashedPassword = await bcrypt.hash(adminEnvPassword, 10);
       adminUser = await User.create({
         name: "Platform Administrator",
@@ -251,7 +235,6 @@ export const adminLogin = async (req, res) => {
         status: "active",
       });
     } else {
-      // Account exists: ensure it is not a compromised or converted customer account
       if (adminUser.role !== "admin") {
         return res.status(403).json({
           success: false,
@@ -284,5 +267,78 @@ export const adminLogin = async (req, res) => {
   } catch (error) {
     console.error("Admin login error:", error);
     return res.status(500).json({ success: false, message: "Internal server error during admin login." });
+  }
+};
+
+export const forgotPassword = async (req, res) => {
+  try {
+    const { email } = req.body;
+    if (typeof email !== "string" || !validator.isEmail(email)) {
+      return res.status(400).json({ success: false, message: "Please provide a valid email address." });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail });
+
+    if (user) {
+      const resetToken = crypto.randomBytes(32).toString("hex");
+      const hashedToken = crypto.createHash("sha256").update(resetToken).digest("hex");
+
+      user.passwordResetToken = hashedToken;
+      user.passwordResetExpires = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save();
+
+      notifyPasswordReset(user, resetToken);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "If an account with that email exists, a password reset link has been dispatched.",
+    });
+  } catch (error) {
+    console.error("forgotPassword error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while processing password reset request." });
+  }
+};
+
+export const resetPassword = async (req, res) => {
+  try {
+    const { token } = req.params;
+    const { password } = req.body;
+
+    if (typeof token !== "string" || !token) {
+      return res.status(400).json({ success: false, message: "Password reset token is required." });
+    }
+
+    if (typeof password !== "string" || password.length < 8) {
+      return res.status(400).json({ success: false, message: "Password must be at least 8 characters long." });
+    }
+
+    const hashedToken = crypto.createHash("sha256").update(token).digest("hex");
+
+    const user = await User.findOne({
+      passwordResetToken: hashedToken,
+      passwordResetExpires: { $gt: Date.now() },
+    });
+
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: "Password reset token is invalid or has expired.",
+      });
+    }
+
+    user.password = await bcrypt.hash(password, 10);
+    user.passwordResetToken = undefined;
+    user.passwordResetExpires = undefined;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Password has been successfully updated. You may now log in.",
+    });
+  } catch (error) {
+    console.error("resetPassword error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error while resetting password." });
   }
 };

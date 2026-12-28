@@ -1,34 +1,16 @@
-/**
- * ONECART PHASE 4 AUTOMATED TEST SUITE: RAZORPAY INTEGRATION & PAYMENT WORKFLOWS
- *
- * Verifies:
- * 1. Secure Payment Order Creation (Backend authority, amount strictly in paise from order.totalPrice)
- * 2. Client Payment Signature Verification (Timing-safe HMAC-SHA256, atomic order & sub-order sync)
- * 3. Tampered & Forged Payment Signature Rejection
- * 4. Cross-Order Signature Reuse Prevention (Order mismatch protection)
- * 5. Razorpay Webhook Signature Verification with rawBody
- * 6. Forged Webhook Signature Rejection
- * 7. Webhook Idempotency (Duplicate events handled cleanly without double updates)
- * 8. Payment Captured Webhook Event (Full order status sync)
- * 9. Payment Failed Webhook Event (Order failure recording and reason logging)
- * 10. Audit Trail & Payment Transaction History
- * 11. COD Order Backward Compatibility & Flow Preservation
- */
-
 import http from "http";
 import mongoose from "mongoose";
-import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import os from "os";
 import crypto from "crypto";
 import dotenv from "dotenv";
+import { startTestMongod, stopTestMongod } from "./testHelper.js";
 
 const TEST_PORT = 6008;
 const TEST_DB_PORT = 27021;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const MONGODB_URI = `mongodb://127.0.0.1:${TEST_DB_PORT}/onecart_phase4_test`;
-const tempDbPath = path.join(os.tmpdir(), `onecart_phase4_${Date.now()}`);
 
 const TEST_KEY_SECRET = "dummy_razorpay_secret_key_12345";
 const TEST_WEBHOOK_SECRET = "dummy_webhook_secret_key_12345";
@@ -42,7 +24,6 @@ process.env.RAZORPAY_KEY_ID = "rzp_test_sandbox_123";
 process.env.RAZORPAY_KEY_SECRET = TEST_KEY_SECRET;
 process.env.RAZORPAY_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
 
-let mongodProc = null;
 let server = null;
 let passedCount = 0;
 let failedCount = 0;
@@ -58,57 +39,12 @@ function assert(condition, message) {
   }
 }
 
-async function startLocalMongo() {
-  if (!fs.existsSync(tempDbPath)) {
-    fs.mkdirSync(tempDbPath, { recursive: true });
-  }
-
-  const mongodPath = "C:\\Program Files\\MongoDB\\Server\\8.0\\bin\\mongod.exe";
-  console.log(`Starting local isolated MongoDB instance on port ${TEST_DB_PORT}...`);
-
-  await new Promise((resolve, reject) => {
-    mongodProc = spawn(mongodPath, [
-      "--dbpath",
-      tempDbPath,
-      "--port",
-      String(TEST_DB_PORT),
-      "--bind_ip",
-      "127.0.0.1",
-    ]);
-
-    let started = false;
-    mongodProc.stdout.on("data", (data) => {
-      const msg = data.toString();
-      if (msg.includes("Waiting for connections") && !started) {
-        started = true;
-        console.log("Local MongoDB started and ready for Phase 4 tests.\n");
-        resolve();
-      }
-    });
-
-    mongodProc.on("error", (err) => {
-      console.error("Failed to spawn local mongod:", err);
-      reject(err);
-    });
-
-    setTimeout(() => {
-      if (!started) {
-        started = true;
-        resolve();
-      }
-    }, 4000);
-  });
-
-  await mongoose.connect(MONGODB_URI);
-}
-
 async function runTests() {
-  console.log("==================================================");
-  console.log("   ONECART PHASE 4: RAZORPAY PAYMENT TEST SUITE   ");
-  console.log("==================================================\n");
+  console.log("Onecart Phase 4: Razorpay Payment Test Suite\n");
 
   try {
-    await startLocalMongo();
+    await startTestMongod(TEST_DB_PORT);
+    await mongoose.connect(MONGODB_URI);
 
     const User = (await import("../model/userModel.js")).default;
     const Product = (await import("../model/productModel.js")).default;
@@ -119,19 +55,14 @@ async function runTests() {
     const PaymentTransaction = (await import("../model/paymentTransactionModel.js")).default;
     const WebhookEvent = (await import("../model/webhookEventModel.js")).default;
 
-    // Start Express API Server
     const app = (await import("../index.js")).default;
     server = app.listen(TEST_PORT, () => {
       console.log(`Test API server running at ${BASE_URL}\n`);
     });
     await new Promise((r) => setTimeout(r, 500));
 
-    // ----------------------------------------------------------------------
-    // SETUP: PERSONAS & CATALOG
-    // ----------------------------------------------------------------------
     console.log("SETUP: Initializing Personas & Multi-Vendor Inventory");
 
-    // 1. Customer
     const custRes = await fetch(`${BASE_URL}/api/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -145,7 +76,6 @@ async function runTests() {
     const customerToken = custData.token;
     const customerId = custData.user._id;
 
-    // 2. Second Customer (for IDOR attack tests)
     const cust2Res = await fetch(`${BASE_URL}/api/auth/register`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -158,7 +88,6 @@ async function runTests() {
     const cust2Data = await cust2Res.json();
     const customer2Token = cust2Data.token;
 
-    // 3. Approved Seller
     const sellerEmail = `seller_${Date.now()}@example.com`;
     const sellerUser = await User.create({
       name: "Apex Electronics",
@@ -182,7 +111,6 @@ async function runTests() {
       approvalStatus: "approved",
     });
 
-    // 4. Products
     const prod1 = await Product.create({
       seller: sellerUser._id,
       name: "Apex Wireless ANC Headphones",
@@ -208,17 +136,13 @@ async function runTests() {
     assert(Boolean(customerToken && sellerUser && prod1 && prod2), "Test personas and catalog initialized");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 1: Secure Payment Order Creation on Backend
-    // ----------------------------------------------------------------------
     console.log("TEST 1: Secure Payment Order Creation on Backend");
 
-    // Checkout order for Customer 1 with Razorpay
     const checkoutRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
       body: JSON.stringify({
-        items: [{ productId: prod1._id.toString(), quantity: 1 }], // 5000 + 40 flat shipping = 5040
+        items: [{ productId: prod1._id.toString(), quantity: 1 }],
         shippingAddress: {
           fullName: "Charlie Customer",
           phone: "9876543210",
@@ -240,13 +164,12 @@ async function runTests() {
     assert(parentOrder.orderStatus === "pending", "Initial orderStatus is 'pending' waiting for payment");
     assert(Boolean(parentOrder.razorpayOrderId), `Razorpay Order ID generated on checkout: ${parentOrder.razorpayOrderId}`);
 
-    // Call POST /api/payments/create-order explicitly
     const createPayRes = await fetch(`${BASE_URL}/api/payments/create-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
       body: JSON.stringify({
         orderId: parentOrderId,
-        tamperedAmount: 10, // Attacker tries to submit ₹10 instead of ₹5040
+        tamperedAmount: 10,
       }),
     });
 
@@ -256,18 +179,13 @@ async function runTests() {
     assert(createPayData.amount === 504000, `Amount in paise accurately computed: 504000 paise (got ${createPayData.amount})`);
     assert(Boolean(createPayData.razorpayOrderId), `Razorpay order created with ID: ${createPayData.razorpayOrderId}`);
 
-    // Verify audit transaction was recorded in DB
     const txCreated = await PaymentTransaction.findOne({ razorpayOrderId: createPayData.razorpayOrderId });
     assert(Boolean(txCreated), "PaymentTransaction audit log created in database");
     assert(txCreated.status === "created", "PaymentTransaction status is 'created'");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 2: Authorization Checks & IDOR Protection on Payments
-    // ----------------------------------------------------------------------
     console.log("TEST 2: Authorization Checks & IDOR Protection on Payments");
 
-    // Eve tries to initiate payment for Charlie's order
     const eveCreateRes = await fetch(`${BASE_URL}/api/payments/create-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customer2Token}` },
@@ -275,7 +193,6 @@ async function runTests() {
     });
     assert(eveCreateRes.status === 403, `Attacker initiating payment for another user's order blocked with 403 (got ${eveCreateRes.status})`);
 
-    // Eve tries to verify signature on Charlie's order
     const eveVerifyRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customer2Token}` },
@@ -289,9 +206,6 @@ async function runTests() {
     assert(eveVerifyRes.status === 403, `Attacker verifying signature on another user's order blocked with 403 (got ${eveVerifyRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 3: Cryptographic Signature Verification & Tampering Rejection
-    // ----------------------------------------------------------------------
     console.log("TEST 3: Cryptographic Signature Verification & Tampering Rejection");
 
     const rzpOrderId = createPayData.razorpayOrderId;
@@ -301,7 +215,6 @@ async function runTests() {
       .update(`${rzpOrderId}|${fakePaymentId}`)
       .digest("hex");
 
-    // 1. Submit forged signature
     const badSigRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -316,12 +229,10 @@ async function runTests() {
     assert(badSigRes.status === 400, `Forged signature rejected with 400 (got ${badSigRes.status})`);
     assert(badSigData.message.includes("Invalid payment signature"), "Descriptive error message returned");
 
-    // Verify order was NOT marked as paid
     const orderAfterBadSig = await Order.findById(parentOrderId);
     assert(orderAfterBadSig.paymentStatus === "failed", "PaymentStatus marked as 'failed' after bad signature");
     assert(orderAfterBadSig.orderStatus === "pending", "OrderStatus remained 'pending'");
 
-    // 2. Submit legitimate cryptographic signature
     const realPaymentId = `pay_${Date.now()}_valid`;
     const validSignature = crypto
       .createHmac("sha256", TEST_KEY_SECRET)
@@ -341,30 +252,23 @@ async function runTests() {
     const goodSigData = await goodSigRes.json();
     assert(goodSigRes.status === 200, `Valid signature verified with 200 OK (got ${goodSigRes.status})`);
 
-    // Verify database updates
     const verifiedOrder = await Order.findById(parentOrderId).populate("subOrders");
     assert(verifiedOrder.paymentStatus === "paid", "Order paymentStatus updated to 'paid'");
     assert(verifiedOrder.orderStatus === "processing", "Order orderStatus transitioned from 'pending' to 'processing'");
     assert(verifiedOrder.razorpayPaymentId === realPaymentId, "razorpayPaymentId stored on order");
     assert(Boolean(verifiedOrder.paymentDetails.paidAt), "paidAt timestamp recorded");
 
-    // Verify all vendor sub-orders transitioned to 'processing'
     assert(
       verifiedOrder.subOrders.every((s) => s.fulfillmentStatus === "processing"),
       "All vendor sub-orders synchronized to fulfillmentStatus: 'processing'"
     );
 
-    // Verify audit transaction was updated to captured
     const txCaptured = await PaymentTransaction.findOne({ razorpayOrderId: rzpOrderId });
     assert(txCaptured.status === "captured", "PaymentTransaction status updated to 'captured'");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 4: Idempotent Signature Verification (Replays)
-    // ----------------------------------------------------------------------
     console.log("TEST 4: Idempotent Signature Verification (Replays)");
 
-    // Resend the exact same verification request
     const replayRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -380,12 +284,8 @@ async function runTests() {
     assert(replayData.message.includes("already marked as paid"), "Idempotent response message returned");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 5: Cross-Order Signature Reuse Prevention
-    // ----------------------------------------------------------------------
     console.log("TEST 5: Cross-Order Signature Reuse Prevention");
 
-    // Create a new unpaid second order
     const order2Res = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -405,13 +305,12 @@ async function runTests() {
     const order2Data = await order2Res.json();
     const order2Id = order2Data.order._id;
 
-    // Attacker tries to pass previous valid payment signature to mark order 2 as paid
     const hijackRes = await fetch(`${BASE_URL}/api/payments/verify-signature`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
       body: JSON.stringify({
         orderId: order2Id,
-        razorpayOrderId: rzpOrderId, // Order 1's Razorpay order ID
+        razorpayOrderId: rzpOrderId,
         razorpayPaymentId: realPaymentId,
         razorpaySignature: validSignature,
       }),
@@ -419,12 +318,8 @@ async function runTests() {
     assert(hijackRes.status === 400, `Cross-order signature reuse rejected with 400 (got ${hijackRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 6: Razorpay Webhook Signature Verification
-    // ----------------------------------------------------------------------
     console.log("TEST 6: Razorpay Webhook Signature Verification");
 
-    // Prepare a webhook payload for Order 2 (payment.captured)
     const order2RzpId = order2Data.order.razorpayOrderId;
     const webhookPaymentId = `pay_wh_${Date.now()}`;
     const webhookPayload = {
@@ -447,7 +342,6 @@ async function runTests() {
 
     const webhookBodyRaw = JSON.stringify(webhookPayload);
 
-    // 1. Send forged webhook signature
     const badWhRes = await fetch(`${BASE_URL}/api/payments/webhook`, {
       method: "POST",
       headers: {
@@ -458,7 +352,6 @@ async function runTests() {
     });
     assert(badWhRes.status === 400, `Forged webhook signature rejected with 400 (got ${badWhRes.status})`);
 
-    // 2. Send legitimate webhook signature
     const validWebhookSig = crypto
       .createHmac("sha256", TEST_WEBHOOK_SECRET)
       .update(webhookBodyRaw)
@@ -477,7 +370,6 @@ async function runTests() {
 
     assert(goodWhRes.status === 200, `Valid webhook accepted with 200 OK (got ${goodWhRes.status})`);
 
-    // Verify Order 2 state was updated by webhook
     const order2Updated = await Order.findById(order2Id).populate("subOrders");
     assert(order2Updated.paymentStatus === "paid", "Order 2 paymentStatus updated to 'paid' via webhook");
     assert(order2Updated.orderStatus === "processing", "Order 2 orderStatus updated to 'processing'");
@@ -488,12 +380,8 @@ async function runTests() {
     );
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 7: Webhook Idempotency (Duplicate Delivery Protection)
-    // ----------------------------------------------------------------------
     console.log("TEST 7: Webhook Idempotency (Duplicate Delivery Protection)");
 
-    // Resend the exact same webhook payload with same event-id
     const duplicateWhRes = await fetch(`${BASE_URL}/api/payments/webhook`, {
       method: "POST",
       headers: {
@@ -508,17 +396,12 @@ async function runTests() {
     const dupWhData = await duplicateWhRes.json();
     assert(dupWhData.message.includes("idempotent"), "Duplicate webhook identified as idempotent");
 
-    // Verify only ONE WebhookEvent document exists for eventId1
     const eventCount = await WebhookEvent.countDocuments({ eventId: eventId1 });
     assert(eventCount === 1, `Exact single WebhookEvent record maintained (got ${eventCount})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 8: Payment Failure Webhook Handling
-    // ----------------------------------------------------------------------
     console.log("TEST 8: Payment Failure Webhook Handling");
 
-    // Create a 3rd order
     const order3Res = await fetch(`${BASE_URL}/api/orders/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
@@ -539,7 +422,6 @@ async function runTests() {
     const order3Id = order3Data.order._id;
     const order3RzpId = order3Data.order.razorpayOrderId;
 
-    // Send payment.failed webhook
     const failPayload = {
       event: "payment.failed",
       payload: {
@@ -579,9 +461,6 @@ async function runTests() {
     assert(txFailed.status === "failed", "PaymentTransaction status recorded as 'failed'");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 9: Payment Audit Trail Endpoint (/api/payments/status/:orderId)
-    // ----------------------------------------------------------------------
     console.log("TEST 9: Payment Audit Trail Endpoint (/api/payments/status/:orderId)");
 
     const statusRes = await fetch(`${BASE_URL}/api/payments/status/${parentOrderId}`, {
@@ -593,9 +472,6 @@ async function runTests() {
     assert(statusData.transactions.length >= 1, "Transactions history attached to payment status");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 10: COD Checkout & Backward Compatibility
-    // ----------------------------------------------------------------------
     console.log("TEST 10: COD Checkout & Backward Compatibility");
 
     const codRes = await fetch(`${BASE_URL}/api/orders/checkout`, {
@@ -621,9 +497,7 @@ async function runTests() {
     assert(codData.order.orderStatus === "processing", "COD orderStatus starts at processing");
     console.log("");
 
-    console.log("==================================================");
     console.log(`PHASE 4 TEST SUMMARY: ${passedCount} PASSED, ${failedCount} FAILED`);
-    console.log("==================================================");
   } catch (error) {
     console.error("\nPHASE 4 TEST RUN ABORTED DUE TO ERROR:\n", error);
   } finally {
@@ -636,15 +510,9 @@ async function runTests() {
       server.close();
     }
 
-    if (mongodProc) {
-      console.log("Stopping local MongoDB instance...");
-      mongodProc.kill();
-    }
-
-    try {
-      fs.rmSync(tempDbPath, { recursive: true, force: true });
-    } catch (e) {}
+    await stopTestMongod();
     console.log("Teardown complete.");
+    process.exit(failedCount > 0 ? 1 : 0);
   }
 }
 

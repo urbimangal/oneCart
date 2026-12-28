@@ -1,10 +1,5 @@
 import User from "../model/userModel.js";
 
-/**
- * Get current authenticated user profile
- * Endpoint: GET /api/user/getCurrentUser
- * Access: Authenticated
- */
 export const getCurrentUser = async (req, res) => {
   try {
     const user = await User.findById(req.userId).select("-password");
@@ -18,11 +13,6 @@ export const getCurrentUser = async (req, res) => {
   }
 };
 
-/**
- * Get current authenticated admin details
- * Endpoint: GET /api/user/getAdmin
- * Access: Admin Only
- */
 export const getAdmin = async (req, res) => {
   try {
     return res.status(200).json({

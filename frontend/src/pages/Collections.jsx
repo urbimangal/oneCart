@@ -39,7 +39,7 @@ function Collections() {
     }
     setFilterProduct(productCopy)
   }
-  const sortProducts=(e)=>{
+  const sortProducts=()=>{
     let fpCopy=filterProduct.slice()
     switch(sortType){
       case 'low-high':setFilterProduct(fpCopy.sort((a,b)=>(a.price-b.price)))

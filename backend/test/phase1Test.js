@@ -15,18 +15,18 @@ const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const MONGODB_TEST_URL = `mongodb://127.0.0.1:${MONGO_PORT}/onecart_test`;
 process.env.MONGODB_URL = MONGODB_TEST_URL;
 
-// Dynamically import modules after environment is configured
 const { default: app } = await import("../index.js");
 const { default: mongoose } = await import("mongoose");
 const { default: jwt } = await import("jsonwebtoken");
 const { default: User } = await import("../model/userModel.js");
 const { default: SellerProfile } = await import("../model/sellerProfileModel.js");
 
+import { startTestMongod, stopTestMongod } from "./testHelper.js";
+
 let mongodProc = null;
 let server = null;
 let passedCount = 0;
 let failedCount = 0;
-const tempDbPath = path.join(os.tmpdir(), `onecart_test_${Date.now()}`);
 
 function assert(condition, message) {
   if (condition) {
@@ -39,51 +39,10 @@ function assert(condition, message) {
   }
 }
 
-async function startLocalMongod() {
-  fs.mkdirSync(tempDbPath, { recursive: true });
-  const mongodBinary = "C:\\Program Files\\MongoDB\\Server\\8.0\\bin\\mongod.exe";
-
-  console.log(`Starting local isolated MongoDB instance on port ${MONGO_PORT}...`);
-  return new Promise((resolve, reject) => {
-    mongodProc = spawn(mongodBinary, [
-      "--dbpath",
-      tempDbPath,
-      "--port",
-      MONGO_PORT.toString(),
-      "--bind_ip",
-      "127.0.0.1",
-    ]);
-
-    let started = false;
-    mongodProc.stdout.on("data", (data) => {
-      const msg = data.toString();
-      if (msg.includes("Waiting for connections") && !started) {
-        started = true;
-        console.log("Local MongoDB started and ready for connections.\n");
-        resolve();
-      }
-    });
-
-    mongodProc.on("error", (err) => {
-      console.error("Failed to spawn local mongod:", err);
-      reject(err);
-    });
-
-    setTimeout(() => {
-      if (!started) {
-        started = true;
-        resolve();
-      }
-    }, 4000);
-  });
-}
-
 async function runTests() {
-  console.log("==================================================");
-  console.log("   ONECART PHASE 1: RBAC & AUTH TEST SUITE");
-  console.log("==================================================\n");
+  console.log("Onecart Phase 1: Rbac & Auth Test Suite\n");
 
-  await startLocalMongod();
+  await startTestMongod(MONGO_PORT);
   await mongoose.connect(MONGODB_TEST_URL);
   console.log(`Mongoose connected to ${MONGODB_TEST_URL}`);
 
@@ -105,9 +64,6 @@ async function runTests() {
   let seller2ApplicationId = "";
 
   try {
-    // ----------------------------------------------------------------------
-    // TEST 1: Customer Registration & Login
-    // ----------------------------------------------------------------------
     console.log("TEST 1: Customer Registration & Login");
     const regRes = await fetch(`${BASE_URL}/api/auth/registration`, {
       method: "POST",
@@ -125,7 +81,6 @@ async function runTests() {
     assert(regData.user.password === undefined, "Password hash is NOT exposed in response");
     assert(Boolean(regData.token), "JWT token returned in registration response");
 
-    // Login
     const loginRes = await fetch(`${BASE_URL}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -138,9 +93,6 @@ async function runTests() {
     customerToken = loginData.token;
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 2: Customer Cannot Access Seller or Admin Routes
-    // ----------------------------------------------------------------------
     console.log("TEST 2: Customer Cannot Access Seller or Admin Routes");
     const custAdminRes = await fetch(`${BASE_URL}/api/admin/sellers`, {
       headers: { Authorization: `Bearer ${customerToken}` },
@@ -153,11 +105,7 @@ async function runTests() {
     assert(custSellerRes.status === 403, `Customer accessing seller dashboard returns 403 (got ${custSellerRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 3: Seller Application & Pending Status Protection
-    // ----------------------------------------------------------------------
     console.log("TEST 3: Seller Application & Pending Status Protection");
-    // Register future seller user
     const regSellerRes = await fetch(`${BASE_URL}/api/auth/registration`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -170,7 +118,6 @@ async function runTests() {
     const regSellerData = await regSellerRes.json();
     sellerToken = regSellerData.token;
 
-    // Apply for seller account
     const applyRes = await fetch(`${BASE_URL}/api/sellers/apply`, {
       method: "POST",
       headers: {
@@ -196,7 +143,6 @@ async function runTests() {
     assert(applyData.application.status === "pending", `Application status is 'pending' (got ${applyData.application.status})`);
     seller1ApplicationId = applyData.application._id;
 
-    // Verify duplicate application while pending is rejected
     const dupApplyRes = await fetch(`${BASE_URL}/api/sellers/apply`, {
       method: "POST",
       headers: {
@@ -213,16 +159,12 @@ async function runTests() {
     });
     assert(dupApplyRes.status === 400, `Duplicate pending application returns 400 (got ${dupApplyRes.status})`);
 
-    // Verify pending seller CANNOT access seller dashboard
     const pendingDashRes = await fetch(`${BASE_URL}/api/sellers/dashboard`, {
       headers: { Authorization: `Bearer ${sellerToken}` },
     });
     assert(pendingDashRes.status === 403, `Pending seller accessing dashboard returns 403 (got ${pendingDashRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 4: Admin Login & Application Approval Flow
-    // ----------------------------------------------------------------------
     console.log("TEST 4: Admin Login & Application Approval Flow");
     const adminLoginRes = await fetch(`${BASE_URL}/api/auth/adminLogin`, {
       method: "POST",
@@ -237,7 +179,6 @@ async function runTests() {
     assert(adminLoginData.user.role === "admin", `Admin user has role 'admin' (got ${adminLoginData.user.role})`);
     adminToken = adminLoginData.token;
 
-    // Admin views pending applications
     const pendingListRes = await fetch(`${BASE_URL}/api/admin/sellers?status=pending`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
@@ -246,7 +187,6 @@ async function runTests() {
     const foundApp = pendingListData.applications.some((app) => app._id === seller1ApplicationId);
     assert(foundApp, "Newly submitted seller application is present in admin pending list");
 
-    // Admin approves seller 1
     const approveRes = await fetch(`${BASE_URL}/api/admin/sellers/${seller1ApplicationId}/approve`, {
       method: "PUT",
       headers: { Authorization: `Bearer ${adminToken}` },
@@ -255,7 +195,6 @@ async function runTests() {
     assert(approveRes.status === 200, `Admin approving seller returns 200 (got ${approveRes.status})`);
     assert(approveData.application.status === "approved", "Seller status updated to 'approved'");
 
-    // Re-login seller 1 to obtain fresh token with updated 'seller' role
     const sellerLoginRes = await fetch(`${BASE_URL}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -265,7 +204,6 @@ async function runTests() {
     assert(sellerLoginData.user.role === "seller", `Seller role is now 'seller' (got ${sellerLoginData.user.role})`);
     sellerToken = sellerLoginData.token;
 
-    // Approved seller can now access seller dashboard!
     const approvedDashRes = await fetch(`${BASE_URL}/api/sellers/dashboard`, {
       headers: { Authorization: `Bearer ${sellerToken}` },
     });
@@ -274,9 +212,6 @@ async function runTests() {
     assert(approvedDashData.success === true, "Dashboard returned success: true");
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 5: Seller Cannot Access Admin APIs
-    // ----------------------------------------------------------------------
     console.log("TEST 5: Seller Cannot Access Admin APIs");
     const sellerAdminRes = await fetch(`${BASE_URL}/api/admin/sellers`, {
       headers: { Authorization: `Bearer ${sellerToken}` },
@@ -290,11 +225,7 @@ async function runTests() {
     assert(sellerApproveRes.status === 403, `Seller trying to approve applications returns 403 (got ${sellerApproveRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 6: Admin Rejection Flow & Rejected Seller Blocked
-    // ----------------------------------------------------------------------
     console.log("TEST 6: Admin Rejection Flow & Rejected Seller Blocked");
-    // Register Seller 2
     const regSeller2Res = await fetch(`${BASE_URL}/api/auth/registration`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -307,7 +238,6 @@ async function runTests() {
     const regSeller2Data = await regSeller2Res.json();
     seller2Token = regSeller2Data.token;
 
-    // Apply for seller account
     const apply2Res = await fetch(`${BASE_URL}/api/sellers/apply`, {
       method: "POST",
       headers: {
@@ -325,7 +255,6 @@ async function runTests() {
     const apply2Data = await apply2Res.json();
     seller2ApplicationId = apply2Data.application._id;
 
-    // Admin rejects Seller 2
     const rejectRes = await fetch(`${BASE_URL}/api/admin/sellers/${seller2ApplicationId}/reject`, {
       method: "PUT",
       headers: {
@@ -338,16 +267,12 @@ async function runTests() {
     assert(rejectRes.status === 200, `Admin rejecting seller returns 200 (got ${rejectRes.status})`);
     assert(rejectData.application.status === "rejected", "Application status updated to 'rejected'");
 
-    // Rejected seller attempting to access seller dashboard returns 403
     const rejectedDashRes = await fetch(`${BASE_URL}/api/sellers/dashboard`, {
       headers: { Authorization: `Bearer ${seller2Token}` },
     });
     assert(rejectedDashRes.status === 403, `Rejected seller accessing dashboard returns 403 (got ${rejectedDashRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 7: Public Users Cannot Create Admin Accounts (Privilege Escalation Protection)
-    // ----------------------------------------------------------------------
     console.log("TEST 7: Public Users Cannot Create Admin Accounts");
     const maliciousRegRes = await fetch(`${BASE_URL}/api/auth/registration`, {
       method: "POST",
@@ -356,47 +281,38 @@ async function runTests() {
         name: "Hacker Attempt",
         email: `hacker_${timestamp}@test.com`,
         password: password,
-        role: "admin", // Malicious payload
+        role: "admin",
       }),
     });
     const maliciousRegData = await maliciousRegRes.json();
     assert(maliciousRegRes.status === 201, "Malicious registration payload accepted as standard user");
     assert(maliciousRegData.user.role === "customer", `Role forced to 'customer' despite body payload (got ${maliciousRegData.user.role})`);
 
-    // Verify in database directly
     const directUser = await User.findById(maliciousRegData.user._id);
     assert(directUser.role === "customer", `Database record confirms role is 'customer' (got ${directUser.role})`);
 
-    // Attempt admin route with this token
     const hackerAdminRes = await fetch(`${BASE_URL}/api/admin/sellers`, {
       headers: { Authorization: `Bearer ${maliciousRegData.token}` },
     });
     assert(hackerAdminRes.status === 403, `Attacker token accessing admin routes returns 403 (got ${hackerAdminRes.status})`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 8: Invalid and Expired JWTs Are Rejected
-    // ----------------------------------------------------------------------
     console.log("TEST 8: Invalid and Expired JWTs Are Rejected");
 
-    // Missing token
     const noTokenRes = await fetch(`${BASE_URL}/api/user/getCurrentUser`);
     assert(noTokenRes.status === 401, `Request with no token returns 401 (got ${noTokenRes.status})`);
 
-    // Malformed token
     const malformedRes = await fetch(`${BASE_URL}/api/user/getCurrentUser`, {
       headers: { Authorization: "Bearer this.is.an.invalid.token" },
     });
     assert(malformedRes.status === 401, `Request with malformed token returns 401 (got ${malformedRes.status})`);
 
-    // Token signed with wrong secret
     const fakeToken = jwt.sign({ userId: directUser._id, role: "customer" }, "completely_wrong_secret_key");
     const wrongSecretRes = await fetch(`${BASE_URL}/api/user/getCurrentUser`, {
       headers: { Authorization: `Bearer ${fakeToken}` },
     });
     assert(wrongSecretRes.status === 401, `Request with wrong secret signature returns 401 (got ${wrongSecretRes.status})`);
 
-    // Expired token (expiresIn: "-1s")
     const expiredToken = jwt.sign({ userId: directUser._id, role: "customer" }, process.env.JWT_SECRET, {
       expiresIn: "-1s",
     });
@@ -408,9 +324,6 @@ async function runTests() {
     assert(expiredData.message.toLowerCase().includes("expired"), `Expired token gives explicit expired message (got '${expiredData.message}')`);
     console.log("");
 
-    // ----------------------------------------------------------------------
-    // TEST 9: Backward Compatibility Check (Existing Endpoints)
-    // ----------------------------------------------------------------------
     console.log("TEST 9: Backward Compatibility Check");
     const currentUserRes = await fetch(`${BASE_URL}/api/user/getCurrentUser`, {
       headers: { Authorization: `Bearer ${customerToken}` },
@@ -430,9 +343,7 @@ async function runTests() {
     assert(listProdRes.status === 200, `GET /api/product/list is publicly accessible (got ${listProdRes.status})`);
 
     console.log("");
-    console.log("==================================================");
     console.log(`TEST SUMMARY: ${passedCount} PASSED, ${failedCount} FAILED`);
-    console.log("==================================================");
   } catch (error) {
     console.error("\nTEST RUN ABORTED DUE TO ERROR:\n", error);
   } finally {
@@ -445,14 +356,7 @@ async function runTests() {
       server.close();
     }
 
-    if (mongodProc) {
-      console.log("Stopping local MongoDB instance...");
-      mongodProc.kill();
-    }
-
-    try {
-      fs.rmSync(tempDbPath, { recursive: true, force: true });
-    } catch (e) {}
+    await stopTestMongod();
 
     console.log("Teardown complete.");
     process.exit(failedCount > 0 ? 1 : 0);

@@ -91,7 +91,6 @@ const orderSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Compound indexes for optimal customer order queries and administrative analytics
 orderSchema.index({ customer: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });

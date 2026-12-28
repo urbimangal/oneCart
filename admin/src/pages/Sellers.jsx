@@ -118,7 +118,6 @@ function Sellers() {
       <div className="flex flex-1 pt-[70px]">
         <Sidebar />
         <main className="flex-1 ml-0 md:ml-[18%] p-6 md:p-10 max-w-7xl">
-          {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-gray-800 gap-4">
             <div>
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white flex items-center gap-3">
@@ -140,7 +139,6 @@ function Sellers() {
             </button>
           </div>
 
-          {/* Counts & Filter Tabs */}
           <div className="flex flex-wrap items-center gap-3 my-6">
             {[
               { id: "all", label: "All Vendors", count: counts.total },
@@ -172,7 +170,6 @@ function Sellers() {
             </div>
           )}
 
-          {/* Applications List */}
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20">
               <div className="w-10 h-10 border-4 border-teal-500 border-t-transparent rounded-full animate-spin"></div>
@@ -191,7 +188,6 @@ function Sellers() {
                   key={app._id}
                   className="bg-[#121f22]/90 border border-gray-800 rounded-2xl p-6 shadow-xl flex flex-col gap-5 hover:border-gray-700 transition-all"
                 >
-                  {/* Top Bar: Store Name, Status & Action Buttons */}
                   <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-gray-800/80">
                     <div>
                       <div className="flex items-center gap-3">
@@ -204,7 +200,6 @@ function Sellers() {
                       </p>
                     </div>
 
-                    {/* Action Controls */}
                     <div className="flex items-center gap-2">
                       {app.status === "pending" && (
                         <>
@@ -247,9 +242,7 @@ function Sellers() {
                     </div>
                   </div>
 
-                  {/* Body Details: 3-column grid */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-xs text-gray-300">
-                    {/* Column 1: Business Contact */}
                     <div className="bg-black/30 p-4 rounded-xl border border-gray-800/60 flex flex-col gap-2">
                       <p className="font-semibold text-gray-400 uppercase tracking-wider text-[10px]">Contact Info</p>
                       <p className="flex items-center gap-2 text-sm text-gray-200">
@@ -263,7 +256,6 @@ function Sellers() {
                       )}
                     </div>
 
-                    {/* Column 2: Legal & Tax */}
                     <div className="bg-black/30 p-4 rounded-xl border border-gray-800/60 flex flex-col gap-2">
                       <p className="font-semibold text-gray-400 uppercase tracking-wider text-[10px]">Tax & Registration</p>
                       <p className="flex items-center gap-2 text-sm text-gray-200 font-mono">
@@ -281,7 +273,6 @@ function Sellers() {
                       )}
                     </div>
 
-                    {/* Column 3: Business Address & Rejection Note */}
                     <div className="bg-black/30 p-4 rounded-xl border border-gray-800/60 flex flex-col gap-2">
                       <p className="font-semibold text-gray-400 uppercase tracking-wider text-[10px]">Business Address</p>
                       <p className="flex items-start gap-2 text-gray-300">

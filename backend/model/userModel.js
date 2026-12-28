@@ -53,6 +53,15 @@ const userSchema = new mongoose.Schema(
       type: Object,
       default: {},
     },
+    passwordResetToken: {
+      type: String,
+      default: undefined,
+      index: true,
+    },
+    passwordResetExpires: {
+      type: Date,
+      default: undefined,
+    },
   },
   { timestamps: true, minimize: false }
 );

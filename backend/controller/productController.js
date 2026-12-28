@@ -3,13 +3,12 @@ import SellerProfile from "../model/sellerProfileModel.js";
 import { uploadToCloudinary, deleteFromCloudinary } from "../config/cloudinary.js";
 import mongoose from "mongoose";
 
-/**
- * Helper: Extract and upload image files from Multer
- */
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const VALID_PRODUCT_STATUSES = ["active", "draft", "out_of_stock", "archived"];
+
 const processUploadedImages = async (req) => {
   const images = [];
 
-  // Check array of files under req.files.images
   if (req.files?.images && Array.isArray(req.files.images)) {
     for (const file of req.files.images) {
       const uploadResult = await uploadToCloudinary(file.path);
@@ -17,7 +16,6 @@ const processUploadedImages = async (req) => {
     }
   }
 
-  // Check legacy fields: image1, image2, image3, image4
   const legacyKeys = ["image1", "image2", "image3", "image4"];
   for (const key of legacyKeys) {
     if (req.files?.[key] && req.files[key][0]) {
@@ -26,7 +24,6 @@ const processUploadedImages = async (req) => {
     }
   }
 
-  // Single file under req.file
   if (req.file) {
     const uploadResult = await uploadToCloudinary(req.file.path);
     if (uploadResult) images.push(uploadResult);
@@ -35,11 +32,6 @@ const processUploadedImages = async (req) => {
   return images;
 };
 
-/**
- * Add / Create Product
- * Endpoint: POST /api/products and POST /api/product/addProduct
- * Access: Approved Seller or Admin
- */
 export const addProduct = async (req, res) => {
   try {
     const {
@@ -54,7 +46,6 @@ export const addProduct = async (req, res) => {
       status,
     } = req.body;
 
-    // Validation
     if (!name || name.trim().length < 2) {
       return res.status(400).json({ success: false, message: "Product name must be at least 2 characters." });
     }
@@ -73,11 +64,14 @@ export const addProduct = async (req, res) => {
     }
 
     const parsedStock = stock !== undefined ? Number(stock) : 0;
-    if (isNaN(parsedStock) || parsedStock < 0) {
-      return res.status(400).json({ success: false, message: "Stock quantity must be a non-negative number." });
+    if (!Number.isInteger(parsedStock) || parsedStock < 0) {
+      return res.status(400).json({ success: false, message: "Stock quantity must be a non-negative integer." });
     }
 
-    // Determine seller ownership: Seller is strictly extracted from authenticated user
+    if (status !== undefined && !VALID_PRODUCT_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid product status. Allowed: ${VALID_PRODUCT_STATUSES.join(", ")}.` });
+    }
+
     let sellerId = req.user._id;
     if (req.user.role === "admin" && req.body.sellerId) {
       if (mongoose.Types.ObjectId.isValid(req.body.sellerId)) {
@@ -85,7 +79,6 @@ export const addProduct = async (req, res) => {
       }
     }
 
-    // Process sizes (support JSON string or array)
     let parsedSizes = [];
     if (sizes) {
       if (typeof sizes === "string") {
@@ -99,10 +92,8 @@ export const addProduct = async (req, res) => {
       }
     }
 
-    // Process images
     const images = await processUploadedImages(req);
 
-    // Fallback placeholder image if no file was uploaded
     if (images.length === 0) {
       images.push({
         url: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800",
@@ -142,11 +133,6 @@ export const addProduct = async (req, res) => {
   }
 };
 
-/**
- * Public Product Catalog with Search, Filtering, Sorting & Pagination
- * Endpoint: GET /api/products and GET /api/product/list
- * Access: Public
- */
 export const listProduct = async (req, res) => {
   try {
     const {
@@ -166,16 +152,14 @@ export const listProduct = async (req, res) => {
 
     const query = {};
 
-    // By default, public storefront only sees 'active' products
-    if (status) {
+    if (status && ["active", "out_of_stock"].includes(status)) {
       query.status = status;
     } else {
       query.status = "active";
     }
 
-    // Search query: case-insensitive match on name, description, category, subCategory
     if (search && search.trim()) {
-      const term = search.trim();
+      const term = escapeRegex(search.trim());
       query.$or = [
         { name: { $regex: term, $options: "i" } },
         { description: { $regex: term, $options: "i" } },
@@ -184,46 +168,46 @@ export const listProduct = async (req, res) => {
       ];
     }
 
-    // Category filter (supports multiple categories separated by comma)
     if (category) {
       const categories = category.split(",").map((c) => c.trim()).filter(Boolean);
       if (categories.length > 0) {
-        query.category = { $in: categories.map((c) => new RegExp(`^${c}$`, "i")) };
+        query.category = { $in: categories.map((c) => new RegExp(`^${escapeRegex(c)}$`, "i")) };
       }
     }
 
-    // SubCategory filter
     if (subCategory) {
       const subCategories = subCategory.split(",").map((c) => c.trim()).filter(Boolean);
       if (subCategories.length > 0) {
-        query.subCategory = { $in: subCategories.map((c) => new RegExp(`^${c}$`, "i")) };
+        query.subCategory = { $in: subCategories.map((c) => new RegExp(`^${escapeRegex(c)}$`, "i")) };
       }
     }
 
-    // Price range filter
     if (minPrice !== undefined || maxPrice !== undefined) {
-      query.price = {};
-      if (minPrice !== undefined && minPrice !== "") query.price.$gte = Number(minPrice);
-      if (maxPrice !== undefined && maxPrice !== "") query.price.$lte = Number(maxPrice);
+      const priceFilter = {};
+      if (minPrice !== undefined && minPrice !== "" && !isNaN(Number(minPrice))) {
+        priceFilter.$gte = Number(minPrice);
+      }
+      if (maxPrice !== undefined && maxPrice !== "" && !isNaN(Number(maxPrice))) {
+        priceFilter.$lte = Number(maxPrice);
+      }
+      if (Object.keys(priceFilter).length > 0) {
+        query.price = priceFilter;
+      }
     }
 
-    // Specific Seller filter
     if (seller && mongoose.Types.ObjectId.isValid(seller)) {
       query.seller = seller;
     }
 
-    // In Stock filter
     if (inStock === "true" || inStock === true) {
       query.stock = { $gt: 0 };
     }
 
-    // Best Seller filter
     if (bestSeller === "true" || bestSeller === true) {
       query.bestSeller = true;
     }
 
-    // Sorting strategy
-    let sortOption = { createdAt: -1 }; // default newest
+    let sortOption = { createdAt: -1 };
     if (sort === "price_asc" || sort === "low-high" || sort === "lowToHigh") {
       sortOption = { price: 1 };
     } else if (sort === "price_desc" || sort === "high-low" || sort === "highToLow") {
@@ -234,25 +218,22 @@ export const listProduct = async (req, res) => {
       sortOption = { ratingAverage: -1, numReviews: -1 };
     }
 
-    // Pagination
-    const pageNum = parseInt(page, 10) || 1;
-    const limitNum = parseInt(limit, 10) || 12;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 12));
     const skip = (pageNum - 1) * limitNum;
 
-    // Check if called by legacy endpoint without pagination parameters
     const isLegacyCall = req.originalUrl.includes("/api/product/list") && !page && !limit;
 
     if (isLegacyCall) {
       const allProducts = await Product.find(query)
-        .populate("seller", "name email")
+        .populate("seller", "name")
         .sort(sortOption);
-      // Return raw array to preserve 100% backward compatibility for existing frontend
       return res.status(200).json(allProducts);
     }
 
     const totalProducts = await Product.countDocuments(query);
     const products = await Product.find(query)
-      .populate("seller", "name email")
+      .populate("seller", "name")
       .sort(sortOption)
       .skip(skip)
       .limit(limitNum);
@@ -275,10 +256,6 @@ export const listProduct = async (req, res) => {
   }
 };
 
-/**
- * Get Single Product Details (Public)
- * Endpoint: GET /api/products/:id
- */
 export const getProductById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -286,16 +263,15 @@ export const getProductById = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid product ID format." });
     }
 
-    const product = await Product.findById(id).populate("seller", "name email");
+    const product = await Product.findById(id).populate("seller", "name");
     if (!product) {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
 
-    // Fetch seller's public store profile
     let sellerStore = null;
     if (product.seller) {
       sellerStore = await SellerProfile.findOne({ user: product.seller._id }).select(
-        "storeName storeDescription storeLogo businessEmail businessPhone"
+        "storeName storeDescription storeLogo"
       );
     }
 
@@ -310,11 +286,6 @@ export const getProductById = async (req, res) => {
   }
 };
 
-/**
- * Get Authenticated Seller's Products
- * Endpoint: GET /api/products/seller/my-products
- * Access: Approved Seller
- */
 export const getMyProducts = async (req, res) => {
   try {
     const { page, limit, status, search } = req.query;
@@ -325,11 +296,11 @@ export const getMyProducts = async (req, res) => {
     }
 
     if (search && search.trim()) {
-      query.name = { $regex: search.trim(), $options: "i" };
+      query.name = { $regex: escapeRegex(search.trim()), $options: "i" };
     }
 
-    const pageNum = parseInt(page, 10) || 1;
-    const limitNum = parseInt(limit, 10) || 20;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
     const skip = (pageNum - 1) * limitNum;
 
     const totalProducts = await Product.countDocuments(query);
@@ -354,11 +325,6 @@ export const getMyProducts = async (req, res) => {
   }
 };
 
-/**
- * Update Product with Server-Side Ownership Enforcement
- * Endpoint: PUT /api/products/:id
- * Access: Product Owner (Seller) or Admin
- */
 export const updateProduct = async (req, res) => {
   try {
     const { id } = req.params;
@@ -371,7 +337,6 @@ export const updateProduct = async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
 
-    // SERVER-SIDE OWNERSHIP CHECK
     const isOwner = product.seller.toString() === req.user._id.toString();
     const isAdmin = req.user.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -406,8 +371,8 @@ export const updateProduct = async (req, res) => {
     if (subCategory !== undefined) product.subCategory = subCategory.trim();
     if (stock !== undefined) {
       const s = Number(stock);
-      if (isNaN(s) || s < 0) {
-        return res.status(400).json({ success: false, message: "Stock must be a non-negative number." });
+      if (!Number.isInteger(s) || s < 0) {
+        return res.status(400).json({ success: false, message: "Stock must be a non-negative integer." });
       }
       product.stock = s;
     }
@@ -422,10 +387,14 @@ export const updateProduct = async (req, res) => {
         product.sizes = sizes;
       }
     }
-    if (status) product.status = status;
+    if (status) {
+      if (!VALID_PRODUCT_STATUSES.includes(status)) {
+        return res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${VALID_PRODUCT_STATUSES.join(", ")}.` });
+      }
+      product.status = status;
+    }
     if (bestSeller !== undefined) product.bestSeller = bestSeller === true || bestSeller === "true";
 
-    // Handle new images if uploaded
     const newImages = await processUploadedImages(req);
     if (newImages.length > 0) {
       product.images = [...product.images, ...newImages];
@@ -448,11 +417,6 @@ export const updateProduct = async (req, res) => {
   }
 };
 
-/**
- * Quick Stock / Inventory Update
- * Endpoint: PATCH /api/products/:id/stock
- * Access: Product Owner (Seller) or Admin
- */
 export const updateProductStock = async (req, res) => {
   try {
     const { id } = req.params;
@@ -472,7 +436,6 @@ export const updateProductStock = async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
 
-    // SERVER-SIDE OWNERSHIP CHECK
     const isOwner = product.seller.toString() === req.user._id.toString();
     const isAdmin = req.user.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -504,11 +467,6 @@ export const updateProductStock = async (req, res) => {
   }
 };
 
-/**
- * Delete Product with Server-Side Ownership Enforcement
- * Endpoint: DELETE /api/products/:id and POST /api/product/remove/:id
- * Access: Product Owner (Seller) or Admin
- */
 export const removeProduct = async (req, res) => {
   try {
     const { id } = req.params;
@@ -521,7 +479,6 @@ export const removeProduct = async (req, res) => {
       return res.status(404).json({ success: false, message: "Product not found." });
     }
 
-    // SERVER-SIDE OWNERSHIP CHECK
     const isOwner = product.seller.toString() === req.user._id.toString();
     const isAdmin = req.user.role === "admin";
     if (!isOwner && !isAdmin) {
@@ -531,7 +488,6 @@ export const removeProduct = async (req, res) => {
       });
     }
 
-    // Cleanup images from Cloudinary
     if (product.images && product.images.length > 0) {
       for (const img of product.images) {
         if (img.public_id && img.public_id !== "placeholder") {
@@ -553,11 +509,6 @@ export const removeProduct = async (req, res) => {
   }
 };
 
-/**
- * Admin: List All Products Platform-Wide
- * Endpoint: GET /api/admin/products
- * Access: Admin Only
- */
 export const adminGetProducts = async (req, res) => {
   try {
     const { page, limit, status, search, seller } = req.query;
@@ -566,11 +517,11 @@ export const adminGetProducts = async (req, res) => {
     if (status) query.status = status;
     if (seller && mongoose.Types.ObjectId.isValid(seller)) query.seller = seller;
     if (search && search.trim()) {
-      query.name = { $regex: search.trim(), $options: "i" };
+      query.name = { $regex: escapeRegex(search.trim()), $options: "i" };
     }
 
-    const pageNum = parseInt(page, 10) || 1;
-    const limitNum = parseInt(limit, 10) || 20;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
     const skip = (pageNum - 1) * limitNum;
 
     const totalProducts = await Product.countDocuments(query);
@@ -596,11 +547,6 @@ export const adminGetProducts = async (req, res) => {
   }
 };
 
-/**
- * Admin: Moderate Product Status
- * Endpoint: PUT /api/admin/products/:id/status
- * Access: Admin Only
- */
 export const adminModerateProductStatus = async (req, res) => {
   try {
     const { id } = req.params;

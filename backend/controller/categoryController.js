@@ -1,10 +1,8 @@
 import Category from "../model/categoryModel.js";
 import mongoose from "mongoose";
 
-/**
- * Get all active categories (Public)
- * Endpoint: GET /api/categories
- */
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export const getCategories = async (req, res) => {
   try {
     const categories = await Category.find({ isActive: true }).sort({ name: 1 });
@@ -19,10 +17,6 @@ export const getCategories = async (req, res) => {
   }
 };
 
-/**
- * Create a new category (Admin Only)
- * Endpoint: POST /api/categories
- */
 export const createCategory = async (req, res) => {
   try {
     const { name, description, image } = req.body;
@@ -30,7 +24,7 @@ export const createCategory = async (req, res) => {
       return res.status(400).json({ success: false, message: "Category name must be at least 2 characters long." });
     }
 
-    const existing = await Category.findOne({ name: { $regex: new RegExp(`^${name.trim()}$`, "i") } });
+    const existing = await Category.findOne({ name: { $regex: new RegExp(`^${escapeRegex(name.trim())}$`, "i") } });
     if (existing) {
       return res.status(400).json({ success: false, message: "A category with this name already exists." });
     }
@@ -52,10 +46,6 @@ export const createCategory = async (req, res) => {
   }
 };
 
-/**
- * Update an existing category (Admin Only)
- * Endpoint: PUT /api/categories/:id
- */
 export const updateCategory = async (req, res) => {
   try {
     const { id } = req.params;
@@ -87,10 +77,6 @@ export const updateCategory = async (req, res) => {
   }
 };
 
-/**
- * Delete a category (Admin Only)
- * Endpoint: DELETE /api/categories/:id
- */
 export const deleteCategory = async (req, res) => {
   try {
     const { id } = req.params;
