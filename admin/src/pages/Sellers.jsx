@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useState } from "react";
 import Nav from "../component/Nav";
 import Sidebar from "../component/Sidebar";
 import axios from "axios";
-import { AuthDataContext } from "../context/authContext";
+import { AuthDataContext } from "../context/AuthContext";
 import {
   FaStore,
   FaCheckCircle,

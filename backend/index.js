@@ -26,6 +26,8 @@ import paymentRoutes from "./routes/paymentRoutes.js";
 const port = process.env.PORT || 8000;
 const app = express();
 
+app.set("trust proxy", 1);
+
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },
@@ -63,7 +65,7 @@ const envOrigins = [
 ]
   .flat()
   .filter(Boolean)
-  .map((url) => url.trim());
+  .map((url) => url.trim().replace(/\/+$/, ""));
 
 const allowedOrigins = [...new Set([...defaultOrigins, ...envOrigins])];
 
