@@ -22,6 +22,7 @@ import adminRoutes from "./routes/adminRoutes.js";
 import categoryRoutes from "./routes/categoryRoutes.js";
 import orderRoutes from "./routes/orderRoutes.js";
 import paymentRoutes from "./routes/paymentRoutes.js";
+import aiRoutes from "./routes/aiRoutes.js";
 
 const port = process.env.PORT || 8000;
 const app = express();
@@ -125,6 +126,20 @@ const paymentLimiter = isTestEnv
       },
     });
 
+const aiLimiter = isTestEnv
+  ? (_req, _res, next) => next()
+  : rateLimit({
+      windowMs: 5 * 60 * 1000,
+      max: 25,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: {
+        success: false,
+        code: "AI_RATE_LIMITED",
+        message: "Too many AI requests. Please wait a few minutes and try again.",
+      },
+    });
+
 app.use("/api/auth/login", authLimiter);
 app.use("/api/auth/registration", authLimiter);
 app.use("/api/auth/register", authLimiter);
@@ -150,6 +165,10 @@ app.use("/api/payments/verify-signature", paymentLimiter);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/sellers", sellerRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/ai/assistant", aiLimiter);
+app.use("/api/ai/search", aiLimiter);
+app.use("/api/ai/compare", aiLimiter);
+app.use("/api/ai", aiRoutes);
 
 app.get("/", (req, res) => {
   res.status(200).json({ status: "healthy", service: "OneCart Marketplace API", version: "1.0.0" });

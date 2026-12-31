@@ -1,1 +1,83 @@
 @import "tailwindcss";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    background-color: #0b1719;
+    color: #f1f5f9;
+  }
+
+  body {
+    overflow-x: clip;
+    min-height: 100vh;
+    background: linear-gradient(135deg, #0b1719 0%, #0f1f22 55%, #110c14 100%);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Custom subtle toast entry animation */
+@keyframes oc-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.oc-toast-in {
+  animation: oc-toast-in 0.2s ease-out forwards;
+}
+
+@keyframes oc-badge-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.32);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.oc-badge-pop {
+  animation: oc-badge-pop 0.3s ease-out;
+}
+
+/* Sleek range slider styling matching dark teal OneCart palette */
+input[type="range"].oc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: #1e3a3a;
+  outline: none;
+}
+
+input[type="range"].oc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #2dd4bf;
+  border: 2px solid #0b1719;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.25);
+}
+
+input[type="range"].oc-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #2dd4bf;
+  border: 2px solid #0b1719;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.25);
+}

@@ -10,7 +10,7 @@ function Nav() {
   let {getAdmin}=useContext(adminDataContext)
   const logout=async()=>{
     try {
-      const result=await axios.get(serverUrl+"/api/auth/logout",{withCredentials:true})
+      const result=await axios.get(serverUrl+"/api/auth/logout?scope=admin",{withCredentials:true})
       console.log(result.data)
       getAdmin()
       navigate("/login")

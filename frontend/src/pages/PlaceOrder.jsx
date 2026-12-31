@@ -3,6 +3,8 @@ import Title from "../component/Title";
 import CartTotal from "../component/CartTotal";
 import { shopDataContext } from "../context/ShopContext";
 import { authDataContext } from "../context/AuthContext";
+import { userDataContext } from "../context/UserContext";
+import { loadRazorpayScript } from "../utils/loadRazorpay";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { FaCreditCard, FaMoneyBillWave, FaShieldAlt } from "react-icons/fa";
@@ -10,6 +12,7 @@ import { FaCreditCard, FaMoneyBillWave, FaShieldAlt } from "react-icons/fa";
 function PlaceOrder() {
   const { serverUrl } = useContext(authDataContext);
   const { cartItem, setCartItem } = useContext(shopDataContext);
+  const { userData } = useContext(userDataContext);
   const navigate = useNavigate();
 
   const [paymentMethod, setPaymentMethod] = useState("COD");
@@ -45,19 +48,6 @@ function PlaceOrder() {
       }
     }
     return items;
-  };
-
-  const loadRazorpayScript = () => {
-    return new Promise((resolve) => {
-      if (window.Razorpay) {
-        return resolve(true);
-      }
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
-      document.body.appendChild(script);
-    });
   };
 
   const handleCheckout = async (e) => {
@@ -128,10 +118,19 @@ function PlaceOrder() {
           order_id: razorpayOrder.id,
           prefill: {
             name: formData.fullName,
+            email: userData?.email || undefined,
             contact: formData.phone,
           },
           theme: {
             color: "#357a7e",
+          },
+          modal: {
+            ondismiss: () => {
+              setCartItem({});
+              setErrorMessage(
+                "Payment was cancelled before completion. Your order is saved as Pending — you can complete payment from your Orders page."
+              );
+            },
           },
           handler: async (response) => {
             try {
@@ -150,12 +149,17 @@ function PlaceOrder() {
                 setCartItem({});
                 navigate("/orders");
               } else {
+                setCartItem({});
                 alert("Payment verification issue: " + verifyRes.data.message);
                 navigate("/orders");
               }
             } catch (vErr) {
               console.error("Verification failed:", vErr);
-              alert("Payment verification could not be completed.");
+              setCartItem({});
+              alert(
+                vErr.response?.data?.message ||
+                  "Payment verification could not be completed. Please check your Orders page."
+              );
               navigate("/orders");
             }
           },
@@ -163,7 +167,8 @@ function PlaceOrder() {
 
         const rzpInstance = new window.Razorpay(options);
         rzpInstance.on("payment.failed", function (response) {
-          alert(`Payment Failed: ${response.error.description || "Transaction declined."}`);
+          setCartItem({});
+          alert(`Payment Failed: ${response.error?.description || "Transaction declined."}`);
           navigate("/orders");
         });
         rzpInstance.open();
@@ -179,7 +184,7 @@ function PlaceOrder() {
   };
 
   return (
-    <div className="w-[100vw] min-h-[100vh] bg-gradient-to-l from-[#110c14] to-[#101f23] text-white pt-[90px] px-6 md:px-16 pb-20">
+    <div className="w-full min-h-screen bg-gradient-to-l from-[#110c14] to-[#0e1e21] text-white pt-[90px] px-4 md:px-12 pb-28 md:pb-20">
       <div className="max-w-6xl mx-auto">
         <div className="text-center mb-8">
           <Title text1="CHECKOUT &" text2="DELIVERY DETAILS" />

@@ -9,7 +9,12 @@ import {
   updateProductStock,
 } from "../controller/productController.js";
 import upload from "../middleware/multer.js";
-import { authenticate, authorize, verifyApprovedSeller } from "../middleware/authMiddleware.js";
+import {
+  authenticate,
+  authenticateProductActor,
+  authorize,
+  verifyApprovedSeller,
+} from "../middleware/authMiddleware.js";
 
 const productRoutes = express.Router();
 
@@ -28,14 +33,14 @@ productRoutes.get("/:id", getProductById);
 
 productRoutes.get("/seller/my-products", authenticate, verifyApprovedSeller, getMyProducts);
 
-productRoutes.post("/", authenticate, verifyApprovedSeller, uploadFields, addProduct);
-productRoutes.post("/addProduct", authenticate, verifyApprovedSeller, uploadFields, addProduct);
+productRoutes.post("/", authenticateProductActor, verifyApprovedSeller, uploadFields, addProduct);
+productRoutes.post("/addProduct", authenticateProductActor, verifyApprovedSeller, uploadFields, addProduct);
 
-productRoutes.put("/:id", authenticate, verifyApprovedSeller, uploadFields, updateProduct);
+productRoutes.put("/:id", authenticateProductActor, verifyApprovedSeller, uploadFields, updateProduct);
 
-productRoutes.patch("/:id/stock", authenticate, verifyApprovedSeller, updateProductStock);
+productRoutes.patch("/:id/stock", authenticateProductActor, verifyApprovedSeller, updateProductStock);
 
-productRoutes.delete("/:id", authenticate, authorize("admin", "seller"), removeProduct);
-productRoutes.post("/remove/:id", authenticate, authorize("admin", "seller"), removeProduct);
+productRoutes.delete("/:id", authenticateProductActor, authorize("admin", "seller"), removeProduct);
+productRoutes.post("/remove/:id", authenticateProductActor, authorize("admin", "seller"), removeProduct);
 
 export default productRoutes;

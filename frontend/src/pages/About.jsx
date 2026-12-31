@@ -4,7 +4,7 @@ import about from "../assets/about.png"
 import NewLetterBox from '../component/NewLetterBox'
 function About() {
   return (
-    <div className='lg:w-[99vw] md:w-[100vw] min-h-[100vh] flex items-center justify-center flex-col bg-gradient-to-l from-[#110c14] to-[#101f23] gap-[50px] pt-[80px]'>
+    <div className='w-full min-h-screen flex items-center justify-center flex-col bg-gradient-to-l from-[#110c14] to-[#0e1e21] gap-[50px] pt-[90px] pb-16'>
       <Title text1={"ABOUT"} text2={"US"}/>
       <div className='w-[100%] flex items-center justify-center flex-col lg:flex-row'>
         <div className='lg:w-[50%] w-[100%] flex items-center justify-center'>

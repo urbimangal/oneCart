@@ -1,97 +1,224 @@
-import React, { useContext, useState } from 'react'
-import Logo from "../assets/Logo.png"
-import google from "../assets/google.png"
-import { FaEye } from "react-icons/fa";
-import { FaEyeSlash } from "react-icons/fa";
-import { useNavigate } from 'react-router-dom'
-import { authDataContext } from '../context/AuthContext';
-import axios from "axios"
-import { signInWithPopup } from 'firebase/auth';
-import { auth, provider } from '../../utils/firebase';
-import { userDataContext } from '../context/UserContext';
+import React, { useContext, useState } from "react";
+import google from "../assets/google.png";
+import { FaEye, FaEyeSlash } from "react-icons/fa";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { authDataContext } from "../context/AuthContext";
+import axios from "axios";
+import { signInWithPopup } from "firebase/auth";
+import { auth, provider, isFirebaseConfigured, getGoogleAuthErrorMessage } from "../../utils/firebase";
+import { userDataContext } from "../context/UserContext";
+import AuthLayout from "../component/AuthLayout";
+
 function Registration() {
-  let [show,setShow]=useState(false);
-  let navigate=useNavigate();
-  let [name,setName]=useState("");
-  let [email,setEmail]=useState("");
-  let [password,setPassword]=useState("");
-  let [loading,setLoading]=useState(false);
-  let [errorMsg,setErrorMsg]=useState("");
-  let {serverUrl}=useContext(authDataContext)
-  let {getCurrentUser}=useContext(userDataContext)
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
 
-  const handleSignup=async (e) => {
-    e.preventDefault()
-    setErrorMsg("")
-    try {
-      setLoading(true)
-      await axios.post(serverUrl+'/api/auth/registration',{name,email,password},{withCredentials:true});
-      await getCurrentUser();
-      navigate("/");
-    } catch (error) {
-      setErrorMsg(error.response?.data?.message || "Registration failed. Please check your credentials.");
-      console.error(error.response?.data)
-    } finally {
-      setLoading(false)
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { serverUrl } = useContext(authDataContext);
+  const { getCurrentUser } = useContext(userDataContext);
+
+  const redirectTo = location.state?.from || "/";
+  const redirectReason = location.state?.reason || "";
+
+  const handleSignup = async (e) => {
+    e.preventDefault();
+    setErrorMsg("");
+
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+
+    if (trimmedName.length < 2) {
+      setErrorMsg("Please enter your full name (at least 2 characters).");
+      return;
     }
-  }
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setErrorMsg("Please enter a valid email address.");
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg("Password must be at least 8 characters long.");
+      return;
+    }
 
-  const googleSignup=async()=>{
-    setErrorMsg("")
     try {
-      setLoading(true)
-      const response=await signInWithPopup(auth,provider)
+      setLoading(true);
+      await axios.post(
+        `${serverUrl}/api/auth/registration`,
+        { name: trimmedName, email: trimmedEmail, password },
+        { withCredentials: true }
+      );
+      await getCurrentUser();
+      navigate(redirectTo, { replace: true });
+    } catch (error) {
+      setErrorMsg(
+        error.response?.data?.message ||
+          "Could not create account. Please review your details and try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const googleSignup = async () => {
+    setErrorMsg("");
+    if (!isFirebaseConfigured) {
+      setErrorMsg("Google Sign-Up is missing Firebase configuration. Please check frontend environment variables.");
+      return;
+    }
+    try {
+      setLoading(true);
+      const response = await signInWithPopup(auth, provider);
       const idToken = await response.user.getIdToken();
-      await axios.post(serverUrl+"/api/auth/googleLogin",{idToken},{withCredentials:true})
+      await axios.post(
+        `${serverUrl}/api/auth/googleLogin`,
+        { idToken },
+        { withCredentials: true }
+      );
       await getCurrentUser();
-      navigate("/");
+      navigate(redirectTo, { replace: true });
     } catch (error) {
-      console.error("Google Signup Error:", error)
-      setErrorMsg(error.response?.data?.message || error.message || "Google registration failed.");
+      setErrorMsg(getGoogleAuthErrorMessage(error));
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
+
   return (
-    <div className='w-full min-h-screen py-6 bg-gradient-to-l from-gray-900 to-cyan-950 text-[white] flex flex-col items-center justify-start'>
-      <div onClick={()=>navigate("/")} className='w-[100%] h-[80px] flex items-center justify-start px-[30px] gap-[10px] cursor-pointer'>
-        <img className='w-[40px]' src={Logo} alt="OneCart logo" />
-        <h1 className='text-[22px] font-sans'>OneCart</h1>
+    <AuthLayout
+      title="Create your OneCart account"
+      subtitle="Save your cart, track orders, and check out faster."
+    >
+      {redirectReason && (
+        <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#eff6f6] border border-[#b9d6d7] text-[#123336] text-sm">
+          {redirectReason}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-sm"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={googleSignup}
+        disabled={loading}
+        className="w-full h-11 rounded-lg border border-[#cfd8d8] bg-white hover:bg-[#f6f9f9] disabled:opacity-60 text-[#111827] text-sm font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+      >
+        <img src={google} alt="" className="w-5 h-5 object-contain" />
+        Sign up with Google
+      </button>
+
+      <div className="flex items-center gap-3 my-5">
+        <div className="flex-1 h-px bg-[#e2e8e8]" />
+        <span className="text-xs font-medium text-[#6b7280] uppercase tracking-wider">
+          or
+        </span>
+        <div className="flex-1 h-px bg-[#e2e8e8]" />
       </div>
-      <div className='w-[100%] h-[100px] flex items-center justify-center flex-col gap-[10px]'>
-        <span className='text-[25px] font-semibold'>Registration Page</span>
-        <span className='text-[16px]'>Welcome to OneCart, Place your Order</span>
-      </div>
-      <div className='max-w-[600px] w-[90%] min-h-[470px] bg-black/40 border-[1px] rounded-lg border-white/50 backdrop-blur-2xl shadow-lg flex items-center justify-center p-6'>
-        <form onSubmit={handleSignup} action="" className='w-[90%] flex flex-col items-center justify-start gap-[16px]'>
-          <div onClick={googleSignup} className='w-[100%] h-[50px] bg-[#2c7264ad] hover:bg-[#2c7264] rounded-lg flex items-center justify-center gap-[10px] py-[20px] cursor-pointer text-sm font-medium'>
-            <img className='w-[30px]' src={google} alt="Google logo" />Registration with Google
-          </div>
-          <div className='w-[100%] flex items-center justify-center gap-[15px]'>
-            <div className='flex-1 h-[1px] bg-gray-600'></div> <span className="text-xs text-gray-400">OR</span> <div className='flex-1 h-[1px] bg-gray-600'></div>
-          </div>
-          {errorMsg && (
-            <div className="w-[100%] p-2 bg-red-950/80 border border-red-500 text-red-200 text-xs rounded text-center">
-              {errorMsg}
-            </div>
-          )}
-          <div className='w-[100%] flex flex-col items-center justify-center gap-[15px]'>
-            <input type="text" placeholder='Full name' required className='w-[100%] h-[50px] border-[2px] border-gray-500 bg-transparent rounded-lg backdrop-blur-sm shadow-lg placeholder-gray-400 px-[20px] font-semibold text-white' onChange={(e)=>setName(e.target.value)} value={name}/>
-            <input type="email" placeholder='Email address' required className='w-[100%] h-[50px] border-[2px] border-gray-500 bg-transparent rounded-lg backdrop-blur-sm shadow-lg placeholder-gray-400 px-[20px] font-semibold text-white' onChange={(e)=>setEmail(e.target.value)} value={email}/>
-            <div className="relative w-full">
-              <input type={show?"text":"password"} placeholder='Password (min 8 chars)' required minLength={8} className='w-[100%] h-[50px] border-[2px] border-gray-500 bg-transparent rounded-lg backdrop-blur-sm shadow-lg placeholder-gray-400 px-[20px] font-semibold text-white' onChange={(e)=>setPassword(e.target.value)} value={password}/>
-              {show && <FaEye className='w-[20px] h-[20px] cursor-pointer absolute right-[15px] top-[16px] text-gray-400 hover:text-white' onClick={()=>setShow(prev=>!prev)}/>}
-              {!show && <FaEyeSlash className='w-[20px] h-[20px] cursor-pointer absolute right-[15px] top-[16px] text-gray-400 hover:text-white' onClick={()=>setShow(prev=>!prev)}/>}
-            </div>
-            <button disabled={loading} className='w-[100%] h-[50px] bg-[#5429b0] hover:bg-[#431f8f] disabled:opacity-60 rounded-lg flex items-center justify-center mt-[10px] text-[17px] font-semibold text-white cursor-pointer'>
-              {loading ? "Creating Account..." : "Create Account"}
+
+      <form onSubmit={handleSignup} className="space-y-4">
+        <div>
+          <label
+            htmlFor="signup-name"
+            className="block text-sm font-medium text-[#1f2937] mb-1.5"
+          >
+            Full name
+          </label>
+          <input
+            id="signup-name"
+            type="text"
+            autoComplete="name"
+            required
+            placeholder="Your full name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full h-11 px-3.5 rounded-lg border border-[#cfd8d8] bg-white text-sm text-[#111827] placeholder-[#9ca3af] focus:outline-none focus:border-[#122528] focus:ring-2 focus:ring-[#122528]/15"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="signup-email"
+            className="block text-sm font-medium text-[#1f2937] mb-1.5"
+          >
+            Email address
+          </label>
+          <input
+            id="signup-email"
+            type="email"
+            autoComplete="email"
+            required
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="w-full h-11 px-3.5 rounded-lg border border-[#cfd8d8] bg-white text-sm text-[#111827] placeholder-[#9ca3af] focus:outline-none focus:border-[#122528] focus:ring-2 focus:ring-[#122528]/15"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="signup-password"
+            className="block text-sm font-medium text-[#1f2937] mb-1.5"
+          >
+            Password
+          </label>
+          <div className="relative">
+            <input
+              id="signup-password"
+              type={show ? "text" : "password"}
+              autoComplete="new-password"
+              required
+              minLength={8}
+              placeholder="At least 8 characters"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full h-11 pl-3.5 pr-11 rounded-lg border border-[#cfd8d8] bg-white text-sm text-[#111827] placeholder-[#9ca3af] focus:outline-none focus:border-[#122528] focus:ring-2 focus:ring-[#122528]/15"
+            />
+            <button
+              type="button"
+              aria-label={show ? "Hide password" : "Show password"}
+              onClick={() => setShow((prev) => !prev)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6b7280] hover:text-[#111827] p-1 cursor-pointer"
+            >
+              {show ? <FaEye className="w-4 h-4" /> : <FaEyeSlash className="w-4 h-4" />}
             </button>
-            <p className='flex flex-wrap justify-center gap-[8px] text-sm'>Already have an account? <span className='text-[#c988fe] font-semibold cursor-pointer hover:underline' onClick={()=>navigate("/login")}>Login</span></p>
           </div>
-        </form>
-      </div>
-    </div>
-  )
+          <p className="text-xs text-[#6b7280] mt-1">
+            Use at least 8 characters.
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full h-11 mt-1 rounded-lg bg-[#1e351e] hover:bg-[#162816] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+        >
+          {loading ? "Creating account..." : "Create account"}
+        </button>
+      </form>
+
+      <p className="text-sm text-[#4b5563] text-center mt-6">
+        Already have an account?{" "}
+        <Link
+          to="/login"
+          state={location.state}
+          className="font-semibold text-[#125256] hover:underline"
+        >
+          Sign in
+        </Link>
+      </p>
+    </AuthLayout>
+  );
 }
 
-export default Registration
+export default Registration;

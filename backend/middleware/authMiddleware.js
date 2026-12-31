@@ -2,13 +2,27 @@ import jwt from "jsonwebtoken";
 import User from "../model/userModel.js";
 import SellerProfile from "../model/sellerProfileModel.js";
 
-export const authenticate = async (req, res, next) => {
-  try {
-    let token = req.cookies?.token;
+const extractBearerToken = (req) => {
+  if (req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
+    return req.headers.authorization.split(" ")[1];
+  }
+  return null;
+};
 
-    if (!token && req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
-      token = req.headers.authorization.split(" ")[1];
-    }
+const isAdminOrigin = (req) => {
+  const origin = String(req.headers?.origin || "").trim().replace(/\/+$/, "");
+  if (!origin) return false;
+  const adminUrl = String(process.env.ADMIN_URL || "").trim().replace(/\/+$/, "");
+  return (
+    (adminUrl && origin === adminUrl) ||
+    origin === "http://localhost:5174" ||
+    origin === "http://127.0.0.1:5174"
+  );
+};
+
+const createAuthenticator = (resolveCookieToken) => async (req, res, next) => {
+  try {
+    const token = resolveCookieToken(req) || extractBearerToken(req);
 
     if (!token) {
       return res.status(401).json({
@@ -65,6 +79,17 @@ export const authenticate = async (req, res, next) => {
     });
   }
 };
+
+export const authenticate = createAuthenticator((req) => req.cookies?.token);
+
+export const authenticateAdmin = createAuthenticator((req) => req.cookies?.admin_token);
+
+export const authenticateProductActor = createAuthenticator((req) => {
+  if (isAdminOrigin(req) && req.cookies?.admin_token) {
+    return req.cookies.admin_token;
+  }
+  return req.cookies?.token || req.cookies?.admin_token;
+});
 
 export const authorize = (...allowedRoles) => {
   return (req, res, next) => {

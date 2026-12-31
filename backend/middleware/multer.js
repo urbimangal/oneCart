@@ -28,7 +28,9 @@ const fileFilter = (req, file, cb) => {
   if (allowedTypes.includes(file.mimetype) && allowedExts.includes(ext)) {
     cb(null, true);
   } else {
-    cb(new Error("Invalid file type. Only JPEG, PNG, WEBP, and AVIF image formats are allowed."), false);
+    const err = new Error("Invalid file type. Only JPEG, PNG, WEBP, and AVIF image formats are allowed.");
+    err.statusCode = 400;
+    cb(err, false);
   }
 };
 

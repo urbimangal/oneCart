@@ -1,160 +1,300 @@
-import React, { useContext, useState } from 'react'
-import Logo from "../assets/Logo.png"
-import google from "../assets/google.png"
+import React, { useContext, useState } from "react";
+import google from "../assets/google.png";
 import { FaEye, FaEyeSlash } from "react-icons/fa";
-import { useNavigate } from 'react-router-dom'
-import { authDataContext } from '../context/AuthContext';
-import axios from 'axios';
-import { auth, provider } from '../../utils/firebase';
-import { signInWithPopup } from 'firebase/auth';
-import { userDataContext } from '../context/UserContext';
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { authDataContext } from "../context/AuthContext";
+import axios from "axios";
+import { auth, provider, isFirebaseConfigured, getGoogleAuthErrorMessage } from "../../utils/firebase";
+import { signInWithPopup } from "firebase/auth";
+import { userDataContext } from "../context/UserContext";
+import AuthLayout from "../component/AuthLayout";
 
 function Login() {
-  let [email,setEmail]=useState("");
-  let [password,setPassword]=useState("");
-  let [show,setShow]=useState(false);
-  let [loading,setLoading]=useState(false);
-  let [errorMsg,setErrorMsg]=useState("");
-  let [forgotMode,setForgotMode]=useState(false);
-  let [forgotEmail,setForgotEmail]=useState("");
-  let [forgotMessage,setForgotMessage]=useState("");
-  let [forgotLoading,setForgotLoading]=useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotMessage, setForgotMessage] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotLoading, setForgotLoading] = useState(false);
 
-  let navigate=useNavigate();
-  let {serverUrl}=useContext(authDataContext)
-  let {getCurrentUser}=useContext(userDataContext)
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { serverUrl } = useContext(authDataContext);
+  const { getCurrentUser } = useContext(userDataContext);
 
-  const handleLogin=async (e) => {
-    e.preventDefault()
-    setErrorMsg("")
-    try {
-      setLoading(true)
-      await axios.post(serverUrl+'/api/auth/login',{email,password},{withCredentials:true})
-      await getCurrentUser()
-      navigate("/")
-    } catch (error) {
-      setErrorMsg(error.response?.data?.message || "Invalid email or password.");
-      console.error(error)
-    } finally {
-      setLoading(false)
+  const redirectTo = location.state?.from || "/";
+  const redirectReason = location.state?.reason || "";
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setErrorMsg("");
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setErrorMsg("Please enter a valid email address.");
+      return;
     }
-  }
+    if (!password) {
+      setErrorMsg("Please enter your password.");
+      return;
+    }
 
-  const googleLogin=async()=>{
-    setErrorMsg("")
     try {
-      setLoading(true)
-      const response=await signInWithPopup(auth,provider)
-      const idToken = await response.user.getIdToken();
-      await axios.post(serverUrl+"/api/auth/googleLogin",{idToken},{withCredentials:true})
+      setLoading(true);
+      await axios.post(
+        `${serverUrl}/api/auth/login`,
+        { email: trimmedEmail, password },
+        { withCredentials: true }
+      );
       await getCurrentUser();
-      navigate("/");
+      navigate(redirectTo, { replace: true });
     } catch (error) {
-      console.error("Google Login Error:", error)
-      setErrorMsg(error.response?.data?.message || error.message || "Google authentication failed.");
+      setErrorMsg(
+        error.response?.data?.message || "Invalid email or password. Please try again."
+      );
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
+
+  const googleLogin = async () => {
+    setErrorMsg("");
+    if (!isFirebaseConfigured) {
+      setErrorMsg("Google Sign-In is missing Firebase configuration. Please check frontend environment variables.");
+      return;
+    }
+    try {
+      setLoading(true);
+      const response = await signInWithPopup(auth, provider);
+      const idToken = await response.user.getIdToken();
+      await axios.post(
+        `${serverUrl}/api/auth/googleLogin`,
+        { idToken },
+        { withCredentials: true }
+      );
+      await getCurrentUser();
+      navigate(redirectTo, { replace: true });
+    } catch (error) {
+      setErrorMsg(getGoogleAuthErrorMessage(error));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleForgotPassword = async (e) => {
     e.preventDefault();
     setForgotMessage("");
+    setForgotError("");
+
+    const trimmed = forgotEmail.trim();
+    if (!trimmed || !trimmed.includes("@")) {
+      setForgotError("Please enter a valid email address.");
+      return;
+    }
+
     try {
       setForgotLoading(true);
-      const res = await axios.post(`${serverUrl}/api/auth/forgot-password`, { email: forgotEmail });
-      setForgotMessage(res.data.message || "Password reset link sent to your email.");
+      const res = await axios.post(`${serverUrl}/api/auth/forgot-password`, {
+        email: trimmed,
+      });
+      setForgotMessage(
+        res.data.message ||
+          "If an account exists for that email, a password reset link has been sent."
+      );
     } catch (err) {
-      setForgotMessage(err.response?.data?.message || "Could not process password reset request.");
+      setForgotError(
+        err.response?.data?.message || "Could not process password reset request."
+      );
     } finally {
       setForgotLoading(false);
     }
   };
-  return (
-    <div className='w-full min-h-screen py-6 bg-gradient-to-l from-gray-900 to-cyan-950 text-[white] flex flex-col items-center justify-start'>
-      <div onClick={()=>navigate("/")} className='w-[100%] h-[80px] flex items-center justify-start px-[30px] gap-[10px] cursor-pointer'>
-        <img className='w-[40px]' src={Logo} alt="" />
-        <h1 className='text-[22px] font-sans'>OneCart</h1>
-      </div>
-      <div className='w-[100%] h-[100px] flex items-center justify-center flex-col gap-[10px]'>
-        <span className='text-[25px] font-semibold'>Login Page</span>
-        <span className='text-[16px]'>Welcome to OneCart, Place your Order</span>
-      </div>
-      <div className='max-w-[600px] w-[90%] min-h-[470px] bg-black/40 border-[1px] rounded-lg border-white/50 backdrop-blur-2xl shadow-lg flex items-center justify-center p-6'>
-        {forgotMode ? (
-          <form onSubmit={handleForgotPassword} className="w-[100%] flex flex-col items-center gap-[15px]">
-            <h2 className="text-xl font-bold text-white">Reset Password</h2>
-            <p className="text-xs text-gray-300 text-center">Enter your registered email address and we'll send a secure password reset link.</p>
-            {forgotMessage && (
-              <div className="w-[100%] p-2 bg-blue-950/80 border border-blue-500 text-blue-200 text-xs rounded text-center">
-                {forgotMessage}
-              </div>
-            )}
+
+  if (forgotMode) {
+    return (
+      <AuthLayout
+        title="Reset your password"
+        subtitle="Enter the email address linked to your OneCart account and we will send a reset link."
+      >
+        {forgotMessage && (
+          <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#ecfdf5] border border-[#a7f3d0] text-[#065f46] text-sm">
+            {forgotMessage}
+          </div>
+        )}
+        {forgotError && (
+          <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-sm">
+            {forgotError}
+          </div>
+        )}
+
+        <form onSubmit={handleForgotPassword} className="space-y-4">
+          <div>
+            <label
+              htmlFor="forgot-email"
+              className="block text-sm font-medium text-[#1f2937] mb-1.5"
+            >
+              Email address
+            </label>
             <input
+              id="forgot-email"
               type="email"
-              placeholder="Enter your email"
+              autoComplete="email"
               required
-              className="w-[100%] h-[48px] border-[2px] border-gray-500 bg-transparent rounded-lg placeholder-gray-400 px-[20px] text-white"
+              placeholder="you@example.com"
               value={forgotEmail}
               onChange={(e) => setForgotEmail(e.target.value)}
+              className="w-full h-11 px-3.5 rounded-lg border border-[#cfd8d8] bg-white text-sm text-[#111827] placeholder-[#9ca3af] focus:outline-none focus:border-[#122528] focus:ring-2 focus:ring-[#122528]/15"
             />
-            <button
-              disabled={forgotLoading}
-              className="w-[100%] h-[48px] bg-[#5429b0] hover:bg-[#431f8f] disabled:opacity-60 rounded-lg text-white font-semibold cursor-pointer"
+          </div>
+
+          <button
+            type="submit"
+            disabled={forgotLoading}
+            className="w-full h-11 rounded-lg bg-[#1e351e] hover:bg-[#162816] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+          >
+            {forgotLoading ? "Sending reset link..." : "Send reset link"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setForgotMode(false);
+              setForgotMessage("");
+              setForgotError("");
+            }}
+            className="w-full text-sm font-medium text-[#122528] hover:underline pt-1 cursor-pointer"
+          >
+            Back to login
+          </button>
+        </form>
+      </AuthLayout>
+    );
+  }
+
+  return (
+    <AuthLayout
+      title="Sign in to OneCart"
+      subtitle="Access your orders, saved cart, and seller tools."
+    >
+      {redirectReason && (
+        <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#eff6f6] border border-[#b9d6d7] text-[#123336] text-sm">
+          {redirectReason}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="mb-4 px-3.5 py-2.5 rounded-lg bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-sm"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={googleLogin}
+        disabled={loading}
+        className="w-full h-11 rounded-lg border border-[#cfd8d8] bg-white hover:bg-[#f6f9f9] disabled:opacity-60 text-[#111827] text-sm font-medium flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+      >
+        <img src={google} alt="" className="w-5 h-5 object-contain" />
+        Continue with Google
+      </button>
+
+      <div className="flex items-center gap-3 my-5">
+        <div className="flex-1 h-px bg-[#e2e8e8]" />
+        <span className="text-xs font-medium text-[#6b7280] uppercase tracking-wider">
+          or
+        </span>
+        <div className="flex-1 h-px bg-[#e2e8e8]" />
+      </div>
+
+      <form onSubmit={handleLogin} className="space-y-4">
+        <div>
+          <label
+            htmlFor="login-email"
+            className="block text-sm font-medium text-[#1f2937] mb-1.5"
+          >
+            Email address
+          </label>
+          <input
+            id="login-email"
+            type="email"
+            autoComplete="email"
+            required
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="w-full h-11 px-3.5 rounded-lg border border-[#cfd8d8] bg-white text-sm text-[#111827] placeholder-[#9ca3af] focus:outline-none focus:border-[#122528] focus:ring-2 focus:ring-[#122528]/15"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <label
+              htmlFor="login-password"
+              className="block text-sm font-medium text-[#1f2937]"
             >
-              {forgotLoading ? "Dispatching Email..." : "Send Reset Link"}
-            </button>
+              Password
+            </label>
             <button
               type="button"
-              onClick={() => { setForgotMode(false); setForgotMessage(""); }}
-              className="text-sm text-cyan-400 hover:underline mt-2 cursor-pointer"
+              onClick={() => {
+                setForgotMode(true);
+                setForgotEmail(email);
+              }}
+              className="text-xs font-medium text-[#125256] hover:underline cursor-pointer"
             >
-              Back to Login
+              Forgot password?
             </button>
-          </form>
-        ) : (
-          <form onSubmit={handleLogin} action="" className='w-[90%] flex flex-col items-center justify-start gap-[16px]'>
-            <div onClick={googleLogin} className='w-[100%] h-[50px] bg-[#2c7264ad] hover:bg-[#2c7264] rounded-lg flex items-center justify-center gap-[10px] py-[20px] cursor-pointer text-sm font-medium'>
-              <img className='w-[30px]' src={google} alt="" />Login account with Google
-            </div>
-            <div className='w-[100%] flex items-center justify-center gap-[15px]'>
-              <div className='flex-1 h-[1px] bg-gray-600'></div> <span className="text-xs text-gray-400">OR</span> <div className='flex-1 h-[1px] bg-gray-600'></div>
-            </div>
+          </div>
+          <div className="relative">
+            <input
+              id="login-password"
+              type={show ? "text" : "password"}
+              autoComplete="current-password"
+              required
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full h-11 pl-3.5 pr-11 rounded-lg border border-[#cfd8d8] bg-white text-sm text-[#111827] placeholder-[#9ca3af] focus:outline-none focus:border-[#122528] focus:ring-2 focus:ring-[#122528]/15"
+            />
+            <button
+              type="button"
+              aria-label={show ? "Hide password" : "Show password"}
+              onClick={() => setShow((prev) => !prev)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6b7280] hover:text-[#111827] p-1 cursor-pointer"
+            >
+              {show ? <FaEye className="w-4 h-4" /> : <FaEyeSlash className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
 
-            {errorMsg && (
-              <div className="w-[100%] p-2 bg-red-950/80 border border-red-500 text-red-200 text-xs rounded text-center">
-                {errorMsg}
-              </div>
-            )}
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full h-11 mt-1 rounded-lg bg-[#1e351e] hover:bg-[#162816] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+        >
+          {loading ? "Signing in..." : "Sign in"}
+        </button>
+      </form>
 
-            <div className='relative w-[100%] flex flex-col items-center justify-center gap-[15px]'>
-              <input type="email" placeholder='Email address' required className='w-[100%] h-[50px] border-[2px] border-gray-500 bg-transparent rounded-lg backdrop-blur-sm shadow-lg placeholder-gray-400 px-[20px] font-semibold text-white' onChange={(e)=>setEmail(e.target.value)} value={email}/>
-              <div className="relative w-full">
-                <input type={show?"text":"password"} placeholder='Password' required className='w-[100%] h-[50px] border-[2px] border-gray-500 bg-transparent rounded-lg backdrop-blur-sm shadow-lg placeholder-gray-400 px-[20px] font-semibold text-white' onChange={(e)=>setPassword(e.target.value)} value={password}/>
-                {show && <FaEye className='w-[20px] h-[20px] cursor-pointer absolute right-[15px] top-[16px] text-gray-400 hover:text-white' onClick={()=>setShow(prev=>!prev)}/>}
-                {!show && <FaEyeSlash className='w-[20px] h-[20px] cursor-pointer absolute right-[15px] top-[16px] text-gray-400 hover:text-white' onClick={()=>setShow(prev=>!prev)}/>}
-              </div>
-
-              <div className="w-full flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => { setForgotMode(true); setForgotEmail(email); }}
-                  className="text-xs text-purple-300 hover:underline cursor-pointer"
-                >
-                  Forgot password?
-                </button>
-              </div>
-
-              <button disabled={loading} className='w-[100%] h-[50px] bg-[#5429b0] hover:bg-[#431f8f] disabled:opacity-60 rounded-lg flex items-center justify-center text-[17px] font-semibold text-white cursor-pointer'>
-                {loading ? "Authenticating..." : "Login"}
-              </button>
-              <p className='flex flex-wrap justify-center gap-[8px] text-sm'>Don't have an account? <span className='text-[#c988fe] font-semibold cursor-pointer hover:underline' onClick={()=>navigate("/signup")}>Create New Account</span></p>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
-  )
+      <p className="text-sm text-[#4b5563] text-center mt-6">
+        New to OneCart?{" "}
+        <Link
+          to="/signup"
+          state={location.state}
+          className="font-semibold text-[#125256] hover:underline"
+        >
+          Create an account
+        </Link>
+      </p>
+    </AuthLayout>
+  );
 }
 
-export default Login
+export default Login;

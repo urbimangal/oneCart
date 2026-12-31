@@ -13,11 +13,11 @@ import {
   removeProduct,
 } from "../controller/productController.js";
 import { adminGetOrders } from "../controller/orderController.js";
-import { authenticate, authorize } from "../middleware/authMiddleware.js";
+import { authenticateAdmin, authorize } from "../middleware/authMiddleware.js";
 
 const adminRoutes = express.Router();
 
-adminRoutes.use(authenticate, authorize("admin"));
+adminRoutes.use(authenticateAdmin, authorize("admin"));
 
 adminRoutes.get("/analytics", getAdminAnalytics);
 

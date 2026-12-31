@@ -2,6 +2,7 @@ import User from "../model/userModel.js";
 import validator from "validator";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import jwt from "jsonwebtoken";
 import { generateToken } from "../config/token.js";
 import { verifyFirebaseIdToken } from "../config/firebase.js";
 import { notifyCustomerRegistration, notifyPasswordReset } from "../services/emailService.js";
@@ -120,11 +121,61 @@ export const login = async (req, res) => {
 
 export const logout = async (req, res) => {
   try {
-    res.clearCookie("token", getCookieOptions());
+    if (req.query?.scope === "admin") {
+      res.clearCookie("admin_token", getCookieOptions());
+    } else {
+      res.clearCookie("token", getCookieOptions());
+    }
     return res.status(200).json({ success: true, message: "Logged out successfully." });
   } catch (error) {
     console.error("Logout error:", error);
     return res.status(500).json({ success: false, message: "Internal server error during logout." });
+  }
+};
+
+export const getSession = async (req, res) => {
+  try {
+    let token = req.cookies?.token;
+    if (!token && req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
+      token = req.headers.authorization.split(" ")[1];
+    }
+
+    if (!token) {
+      return res.status(200).json({ authenticated: false, user: null });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+      if (req.cookies?.token) {
+        res.clearCookie("token", getCookieOptions());
+      }
+      return res.status(200).json({ authenticated: false, user: null });
+    }
+
+    let user = null;
+    if (decoded.userId) {
+      user = await User.findById(decoded.userId).select("-password -passwordResetToken -passwordResetExpires");
+    } else if (decoded.email) {
+      user = await User.findOne({ email: decoded.email.toLowerCase() }).select(
+        "-password -passwordResetToken -passwordResetExpires"
+      );
+    }
+
+    // Never expose an admin account as an auto-logged-in storefront user.
+    // Clears any stale legacy `token` cookie left behind by old adminLogin behavior.
+    if (!user || user.status === "suspended" || user.role === "admin") {
+      if (req.cookies?.token) {
+        res.clearCookie("token", getCookieOptions());
+      }
+      return res.status(200).json({ authenticated: false, user: null });
+    }
+
+    return res.status(200).json({ authenticated: true, user });
+  } catch (error) {
+    console.error("getSession error:", error.message);
+    return res.status(500).json({ authenticated: false, user: null, message: "Failed to check session." });
   }
 };
 
@@ -171,6 +222,12 @@ export const googleLogin = async (req, res) => {
       });
       notifyCustomerRegistration(user);
     } else {
+      if (user.role === "admin") {
+        return res.status(403).json({
+          success: false,
+          message: "Administrator accounts must sign in through the Admin Portal.",
+        });
+      }
       if (user.status === "suspended") {
         return res.status(403).json({
           success: false,
@@ -251,7 +308,7 @@ export const adminLogin = async (req, res) => {
     }
 
     const token = generateToken(adminUser._id, "admin");
-    res.cookie("token", token, getCookieOptions());
+    res.cookie("admin_token", token, getCookieOptions());
 
     return res.status(200).json({
       success: true,

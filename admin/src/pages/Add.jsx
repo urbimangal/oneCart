@@ -24,26 +24,82 @@ function Add() {
   let {serverUrl}=useContext(AuthDataContext)
   const handleAddProduct=async(e)=>{
     e.preventDefault()
+    const formElement = e.currentTarget
     setErrorMsg("")
     setSuccessMsg("")
+
+    const trimmedName = name.trim()
+    const trimmedDesc = description.trim()
+    const parsedPrice = Number(price)
+    const parsedStock = stock === "" ? 0 : Number(stock)
+
+    if (trimmedName.length < 2) {
+      setErrorMsg("Product name must be at least 2 characters.")
+      return
+    }
+    if (trimmedDesc.length < 5) {
+      setErrorMsg("Product description must be at least 5 characters.")
+      return
+    }
+    if (Number.isNaN(parsedPrice) || parsedPrice <= 0) {
+      setErrorMsg("Please enter a valid positive product price.")
+      return
+    }
+    if (!Number.isInteger(parsedStock) || parsedStock < 0) {
+      setErrorMsg("Initial stock must be a non-negative whole number.")
+      return
+    }
+
+    const baseUrl = String(serverUrl || "").replace(/\/+$/, "")
+    const endpoint = `${baseUrl}/api/product/addProduct`
+
     try {
       setLoading(true)
       let formData=new FormData()
-      formData.append("name",name)
-      formData.append("description",description)
-      formData.append("price",price)
-      formData.append("stock",stock)
+      formData.append("name",trimmedName)
+      formData.append("description",trimmedDesc)
+      formData.append("price",String(parsedPrice))
+      formData.append("stock",String(parsedStock))
       formData.append("category",category)
       formData.append("subCategory",subCategory)
-      formData.append("bestSeller",bestSeller)
+      formData.append("bestSeller",String(Boolean(bestSeller)))
       formData.append("sizes",JSON.stringify(sizes))
       if (image1) formData.append("image1",image1)
       if (image2) formData.append("image2",image2)
       if (image3) formData.append("image3",image3)
       if (image4) formData.append("image4",image4)
-      let result=await axios.post(serverUrl+"/api/product/addProduct",formData,{withCredentials:true})
-      if(result.data?.success){
-        setSuccessMsg("Product added successfully.")
+
+      if (import.meta.env.DEV) {
+        console.debug("[Admin Add] Submitting product to:", endpoint, {
+          name: trimmedName,
+          price: parsedPrice,
+          stock: parsedStock,
+          category,
+          subCategory,
+          bestSeller: Boolean(bestSeller),
+          imagesSelected: [image1, image2, image3, image4].filter(Boolean).length,
+        })
+      }
+
+      let result=await axios.post(endpoint,formData,{withCredentials:true})
+      const savedProduct = result.data?.product
+
+      if(result.data?.success && savedProduct?._id){
+        if (import.meta.env.DEV) {
+          console.debug("[Admin Add] Product persisted:", {
+            status: result.status,
+            id: savedProduct._id,
+            productStatus: savedProduct.status,
+            stock: savedProduct.stock,
+            bestSeller: savedProduct.bestSeller,
+            imagesCount: Array.isArray(savedProduct.images) ? savedProduct.images.length : 0,
+          })
+        }
+        const statusNote =
+          savedProduct.status === "out_of_stock"
+            ? " Note: saved as 'out_of_stock' because stock is 0, so it will stay hidden from active listings until restocked."
+            : ""
+        setSuccessMsg(`Product '${savedProduct.name}' saved (ID: ${savedProduct._id}, status: ${savedProduct.status}, stock: ${savedProduct.stock}).${statusNote}`)
         setName("")
         setDescription("")
         setCategory("Men")
@@ -56,8 +112,18 @@ function Add() {
         setImage2(false)
         setImage3(false)
         setImage4(false)
+        formElement?.reset()
+      } else {
+        setErrorMsg(result.data?.message || "Server did not confirm product creation. Please verify the product list.")
       }
     } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error("[Admin Add] Failed to save product:", {
+          endpoint,
+          status: error.response?.status,
+          message: error.response?.data?.message || error.message,
+        })
+      }
       setErrorMsg(error.response?.data?.message || "Failed to add product. Please try again.")
     } finally {
       setLoading(false)

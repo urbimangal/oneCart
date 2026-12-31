@@ -54,7 +54,7 @@ function ResetPassword() {
   };
 
   return (
-    <div className="w-[100vw] min-h-[100vh] bg-gradient-to-l from-gray-900 to-cyan-950 text-white flex flex-col items-center justify-start py-8">
+    <div className="w-full min-h-screen bg-gradient-to-l from-gray-900 to-cyan-950 text-white flex flex-col items-center justify-start py-8">
       <Link to="/" className="w-full h-[80px] flex items-center justify-start px-[30px] gap-[10px]">
         <img className="w-[40px]" src={Logo} alt="OneCart Logo" />
         <h1 className="text-[22px] font-sans">OneCart</h1>

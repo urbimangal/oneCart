@@ -63,7 +63,7 @@ export const addProduct = async (req, res) => {
       return res.status(400).json({ success: false, message: "Product category is required." });
     }
 
-    const parsedStock = stock !== undefined ? Number(stock) : 0;
+    const parsedStock = stock !== undefined && stock !== "" ? Number(stock) : 0;
     if (!Number.isInteger(parsedStock) || parsedStock < 0) {
       return res.status(400).json({ success: false, message: "Stock quantity must be a non-negative integer." });
     }
@@ -122,6 +122,20 @@ export const addProduct = async (req, res) => {
 
     const product = await Product.create(productData);
 
+    if (process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test") {
+      console.log("[ProductAPI] Product saved to MongoDB:", {
+        id: String(product._id),
+        name: product.name,
+        category: product.category,
+        subCategory: product.subCategory,
+        price: product.price,
+        stock: product.stock,
+        status: product.status,
+        bestSeller: product.bestSeller,
+        imagesCount: product.images?.length || 0,
+      });
+    }
+
     return res.status(201).json({
       success: true,
       message: "Product created successfully.",
@@ -146,6 +160,8 @@ export const listProduct = async (req, res) => {
       seller,
       inStock,
       bestSeller,
+      minRating,
+      sizes,
       sort,
       status,
     } = req.query;
@@ -178,7 +194,17 @@ export const listProduct = async (req, res) => {
     if (subCategory) {
       const subCategories = subCategory.split(",").map((c) => c.trim()).filter(Boolean);
       if (subCategories.length > 0) {
-        query.subCategory = { $in: subCategories.map((c) => new RegExp(`^${escapeRegex(c)}$`, "i")) };
+        query.subCategory = {
+          $in: subCategories.map((c) => {
+            const flexPattern = escapeRegex(c).replace(/\s+/g, "\\s*");
+            const compactPattern = c.replace(/\s+/g, "");
+            if (compactPattern !== c) {
+              return new RegExp(`^${flexPattern}$`, "i");
+            }
+            const spacedCamel = escapeRegex(c).replace(/([a-z])([A-Z])/g, "$1\\s*$2");
+            return new RegExp(`^${spacedCamel}$`, "i");
+          }),
+        };
       }
     }
 
@@ -207,6 +233,20 @@ export const listProduct = async (req, res) => {
       query.bestSeller = true;
     }
 
+    if (minRating !== undefined && minRating !== "" && !isNaN(Number(minRating))) {
+      const ratingThreshold = Math.max(0, Math.min(5, Number(minRating)));
+      if (ratingThreshold > 0) {
+        query.ratingAverage = { $gte: ratingThreshold };
+      }
+    }
+
+    if (sizes) {
+      const sizeList = String(sizes).split(",").map((s) => s.trim()).filter(Boolean);
+      if (sizeList.length > 0) {
+        query.sizes = { $in: sizeList.map((s) => new RegExp(`^${escapeRegex(s)}$`, "i")) };
+      }
+    }
+
     let sortOption = { createdAt: -1 };
     if (sort === "price_asc" || sort === "low-high" || sort === "lowToHigh") {
       sortOption = { price: 1 };
@@ -223,11 +263,33 @@ export const listProduct = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const isLegacyCall = req.originalUrl.includes("/api/product/list") && !page && !limit;
+    const isDevDebug = process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test";
 
     if (isLegacyCall) {
       const allProducts = await Product.find(query)
         .populate("seller", "name")
         .sort(sortOption);
+
+      if (isDevDebug) {
+        console.log("[ProductAPI] GET", req.originalUrl, {
+          statusFilter: query.status,
+          returned: allProducts.length,
+          responseFormat: "array",
+        });
+        if (allProducts.length === 0) {
+          const totalAll = await Product.countDocuments();
+          const outOfStockCount = await Product.countDocuments({ status: "out_of_stock" });
+          const draftCount = await Product.countDocuments({ status: "draft" });
+          const archivedCount = await Product.countDocuments({ status: "archived" });
+          console.log("[ProductAPI] Empty result breakdown:", {
+            totalInCollection: totalAll,
+            outOfStock: outOfStockCount,
+            draft: draftCount,
+            archived: archivedCount,
+          });
+        }
+      }
+
       return res.status(200).json(allProducts);
     }
 
@@ -239,6 +301,17 @@ export const listProduct = async (req, res) => {
       .limit(limitNum);
 
     const totalPages = Math.ceil(totalProducts / limitNum) || 1;
+
+    if (isDevDebug) {
+      console.log("[ProductAPI] GET", req.originalUrl, {
+        statusFilter: query.status,
+        totalMatched: totalProducts,
+        returned: products.length,
+        page: pageNum,
+        limit: limitNum,
+        responseFormat: "paginated",
+      });
+    }
 
     return res.status(200).json({
       success: true,

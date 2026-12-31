@@ -12,6 +12,7 @@ const testSuites = [
   { name: "Phase 5: Seller & Admin Analytics & Dashboards", file: "phase5Test.js" },
   { name: "Phase 6: Audit Repairs, Security Hardening & Admin Controls", file: "phase6AuditRepairsTest.js" },
   { name: "Phase 7: Notification System & Password Reset Flow", file: "phase7NotificationTest.js" },
+  { name: "Phase 8: AI Shopping Assistant, Search, Compare & Recommendations", file: "phase8AiTest.js" },
 ];
 
 let results = [];

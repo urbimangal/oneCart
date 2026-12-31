@@ -1,33 +1,35 @@
-import admin from "firebase-admin";
+import { initializeApp, getApps, cert, applicationDefault } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 
-let firebaseInitialized = false;
+let firebaseApp = null;
 
 export const initFirebase = () => {
-  if (firebaseInitialized) return admin;
+  const existingApps = getApps();
+  if (existingApps.length > 0) {
+    firebaseApp = existingApps[0];
+    return firebaseApp;
+  }
 
   try {
     if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
       const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
+      firebaseApp = initializeApp({
+        credential: cert(serviceAccount),
       });
-      firebaseInitialized = true;
     } else if (process.env.FIREBASE_PROJECT_ID) {
-      admin.initializeApp({
+      firebaseApp = initializeApp({
         projectId: process.env.FIREBASE_PROJECT_ID,
       });
-      firebaseInitialized = true;
     } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      admin.initializeApp({
-        credential: admin.credential.applicationDefault(),
+      firebaseApp = initializeApp({
+        credential: applicationDefault(),
       });
-      firebaseInitialized = true;
     }
   } catch (error) {
     console.warn("Firebase Admin SDK initialization notice:", error.message);
   }
 
-  return admin;
+  return firebaseApp;
 };
 
 export const verifyFirebaseIdToken = async (idToken) => {
@@ -42,20 +44,18 @@ export const verifyFirebaseIdToken = async (idToken) => {
     if (idToken.startsWith("mock_firebase_token_")) {
       const parts = idToken.split("_");
       const identifier = parts[parts.length - 1] || "user";
-      const testEmail = `${identifier}@test.com`;
-      const testName = identifier;
       return {
         uid: `firebase_uid_${identifier}`,
-        email: testEmail.toLowerCase(),
-        name: testName,
+        email: `${identifier}@test.com`.toLowerCase(),
+        name: identifier,
         email_verified: true,
       };
     }
   }
 
-  initFirebase();
+  const app = initFirebase();
 
-  if (!firebaseInitialized && admin.apps.length === 0) {
+  if (!app && getApps().length === 0) {
     if (process.env.NODE_ENV === "test") {
       try {
         const payloadBase64 = idToken.split(".")[1];
@@ -70,7 +70,8 @@ export const verifyFirebaseIdToken = async (idToken) => {
             };
           }
         }
-      } catch (_e) {
+      } catch {
+        // fall through to configuration error
       }
     }
     throw new Error(
@@ -79,7 +80,8 @@ export const verifyFirebaseIdToken = async (idToken) => {
   }
 
   try {
-    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    const auth = getAuth(app || getApps()[0]);
+    const decodedToken = await auth.verifyIdToken(idToken);
     return decodedToken;
   } catch (err) {
     if (err.code === "auth/id-token-expired") {

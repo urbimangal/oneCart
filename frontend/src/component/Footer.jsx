@@ -1,44 +1,70 @@
-import React from 'react'
-import Logo from "../assets/Logo.png"
+import React from "react";
+import { useNavigate } from "react-router-dom";
+import Logo from "../assets/Logo.png";
+
 function Footer() {
+  const navigate = useNavigate();
+
   return (
-    <div className='w-[100%] md:h-[36vh] h-[23vh] mb-[77px] md:mb-[0px]'>
-        <div className='w-[100%] md:h-[30vh] h-[15vh] md:mb-[0px] bg-blue-100 flex items-center justify-center md:px-[50px] px-[5px]'>
-            <div className='md:w-[30%] w-[35%] h-[100%] flex justify-center flex-col gap-[5px]'>
-                <div className='flex items-start justify-start gap-[5px] mt-[10px] md:mt-[40px]'>
-                    <img src={Logo} alt="" className='md:w-[40px] md:h-[40px] w-[30px] h-[30px]'/>
-                    <p className='text-[19px] md:text-[20px] text-[black]'>OneCart</p>
-                </div>
-                <p className='text-[15px] text-[black] hidden md:block'>OneCart is your all-in-one online shopping destination, offering top-quality products, unbeatable deals, and fast delivery-all backed by trusted service designed to make your life easier every day.</p>
-                <p className='text-[15px] text-[black] md:hidden'>Fast. Easy. Reliable. OneCart Shopping</p>
-            </div>
-            <div className='md:w-[25%] w-[30%] h-[100%] flex items-center justify-center flex-col text-center'>
-                <div className='flex items-center justify-center gap-[5px] mt-[10px] md:mt-[40px]'>
-                    <p className='text-[19px] md:text-[20px] text-zinc-700 font-sans'>COMPANY</p>
-                </div>
-                <ul>
-                    <li className='text-[15px] text-zinc-800 hidden md:block cursor-pointer'>Home</li>
-                    <li className='text-[15px] text-zinc-800 cursor-pointer'>About us</li>
-                    <li className='text-[15px] text-zinc-800 hidden md:block cursor-pointer'>Delivery</li>
-                    <li className='text-[15px] text-zinc-800 cursor-pointer'>Privacy Policy</li>
-                </ul>
-            </div>
-            <div className='w-[40%] h-[100%] flex items-center justify-center flex-col text-center'>
-                <div className='flex items-center justify-center gap-[5px] mt-[10px] md:mt-[40px]'>
-                    <p className='text-[19px] md:text-[20px] text-zinc-700 font-sans'>GET IN TOUCH</p>
-                </div>
-                <ul>
-                    <li className='text-[15px] text-zinc-800 cursor-pointer'>+91-9876543210</li>
-                    <li className='text-[15px] text-zinc-800 cursor-pointer'>contact@onecart.com</li>
-                    <li className='text-[15px] text-zinc-800 hidden md:block cursor-pointer'>+1-123-456-7890</li>
-                    <li className='text-[15px] text-zinc-800 hidden md:block cursor-pointer'>admin@onecart.com</li>
-                </ul>
-            </div>
+    <footer className="w-full bg-[#071113] border-t border-slate-800/80 text-slate-300 pb-[74px] md:pb-0">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-10">
+        <div className="space-y-3">
+          <div className="flex items-center gap-2.5">
+            <img src={Logo} alt="OneCart logo" className="w-8 h-8 object-contain" />
+            <span className="text-xl font-bold text-white">
+              One<span className="text-teal-400">Cart</span>
+            </span>
+          </div>
+          <p className="text-sm text-slate-400 leading-relaxed max-w-sm">
+            OneCart is a multi-vendor online marketplace connecting shoppers with independent sellers, backed by secure payments and transparent order tracking.
+          </p>
         </div>
-        <div className='w-[100%] h-[1px] bg-slate-400'></div>
-        <div className='w-[100%] h-[6vh] bg-blue-100 flex items-center justify-center'>Copyright 2025@onecart.com-All Rights Reserved</div>
-    </div>
-  )
+
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-teal-400 mb-4">
+            Explore
+          </h3>
+          <ul className="space-y-2.5 text-sm">
+            <li>
+              <button type="button" onClick={() => navigate("/")} className="text-slate-400 hover:text-white transition-colors cursor-pointer">
+                Home
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => navigate("/collections")} className="text-slate-400 hover:text-white transition-colors cursor-pointer">
+                Collections
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => navigate("/about")} className="text-slate-400 hover:text-white transition-colors cursor-pointer">
+                About Us
+              </button>
+            </li>
+            <li>
+              <button type="button" onClick={() => navigate("/contact")} className="text-slate-400 hover:text-white transition-colors cursor-pointer">
+                Contact
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-teal-400 mb-4">
+            Get in Touch
+          </h3>
+          <ul className="space-y-2.5 text-sm text-slate-400">
+            <li>contact@onecart.com</li>
+            <li>+91-9876543210</li>
+            <li>India</li>
+          </ul>
+        </div>
+      </div>
+
+      <div className="border-t border-slate-800/70 py-4 text-center text-xs text-slate-500 px-4">
+        © {new Date().getFullYear()} OneCart. All rights reserved.
+      </div>
+    </footer>
+  );
 }
 
-export default Footer
+export default Footer;

@@ -1,33 +1,52 @@
-import React, { useContext, useEffect, useState } from 'react'
-import { shopDataContext } from '../context/ShopContext'
-import Title from './Title'
-import Card from './Card'
+import React, { useContext, useMemo } from "react";
+import { shopDataContext } from "../context/ShopContext";
+import Title from "./Title";
+import Card from "./Card";
 
-function RelatedProduct({category,subCategory,currentProductId}) {
-    let {products}=useContext(shopDataContext)
-    let [related,setRelated]=useState([])
-    useEffect(()=>{
-      if(products.length>0){
-        let productsCopy=products.slice();
-        productsCopy=productsCopy.filter((item)=>category===item.category)
-        productsCopy=productsCopy.filter((item)=>currentProductId!==item._id)
-        setRelated(productsCopy.slice(0,4))
-      }
-    },[products,category,subCategory,currentProductId])
+function RelatedProduct({ category, subCategory, currentProductId }) {
+  const { products } = useContext(shopDataContext);
+
+  const related = useMemo(() => {
+    if (!Array.isArray(products) || products.length === 0) return [];
+    const candidates = products.filter((item) => item?._id && item._id !== currentProductId);
+    const exactMatch = candidates.filter(
+      (item) => item.category === category && (!subCategory || item.subCategory === subCategory)
+    );
+    const categoryOnly = candidates.filter(
+      (item) => item.category === category && !exactMatch.some((m) => m._id === item._id)
+    );
+    return [...exactMatch, ...categoryOnly].slice(0, 4);
+  }, [products, category, subCategory, currentProductId]);
+
+  if (related.length === 0) return null;
+
   return (
-    <div className='my-[130px] md:my-[40px] md:px-[60px]'>
-      <div className='ml-[20px] lg:ml-[80px]'>
-        <Title text1={"RELATED"} text2={"PRODUCTS"} />
+    <section className="mt-14 pt-10 border-t border-slate-800/80">
+      <div className="mb-7">
+        <Title text1="RELATED" text2="PRODUCTS" />
+        <p className="text-sm text-slate-400 mt-1">More picks from the same category.</p>
       </div>
-      <div className='w-[100%] mt-[30px] flex items-center justify-center flex-wrap gap-[50px]'>
-        {
-          related.map((item,index)=>(
-            <Card key={index} id={item._id} name={item.name} price={item.price} image={item.image1} />
-          ))
-        }
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5">
+        {related.map((item) => (
+          <Card
+            key={item._id}
+            id={item._id}
+            name={item.name}
+            price={item.price}
+            image={item.image1 || item.images?.[0]?.url || ""}
+            category={item.category}
+            subCategory={item.subCategory}
+            stock={item.stock}
+            bestSeller={item.bestSeller}
+            sizes={item.sizes}
+            status={item.status}
+            ratingAverage={item.ratingAverage}
+            numReviews={item.numReviews}
+          />
+        ))}
       </div>
-    </div>
-  )
+    </section>
+  );
 }
 
-export default RelatedProduct
+export default RelatedProduct;

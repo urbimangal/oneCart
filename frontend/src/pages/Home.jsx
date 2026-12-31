@@ -6,31 +6,59 @@ import OurPolicy from "../component/OurPolicy";
 import NewLetterBox from "../component/NewLetterBox";
 import Footer from "../component/Footer";
 
+const HERO_DATA = [
+  {
+    badge: "New Season",
+    text1: "Elevate Your",
+    text2: "Everyday Style",
+    subtitle: "Fresh arrivals curated from independent sellers across fashion and essentials.",
+  },
+  {
+    badge: "Verified Sellers",
+    text1: "Bold Fashion",
+    text2: "Built for You",
+    subtitle: "Discover standout pieces with transparent stock, multi-vendor splitting, and easy returns.",
+  },
+  {
+    badge: "Curated Picks",
+    text1: "Explore Our",
+    text2: "Best Collections",
+    subtitle: "Browse Men, Women, and Kids collections with smart search and instant filtering.",
+  },
+  {
+    badge: "Shop Smarter",
+    text1: "Find Your",
+    text2: "Perfect Fit",
+    subtitle: "Fast, secure checkout powered by Razorpay and Cash on Delivery across India.",
+  },
+];
+
 function Home() {
-  let heroData = [
-    { text1: "30% OFF Limited Offer", text2: "Style that" },
-    { text1: "Discover the Best of Bold Fashion", text2: "Limited Time Only!" },
-    { text1: "Explore Our Best Collection", text2: "Shop Now!" },
-    { text1: "Choose your Perfect Fashion Fit", text2: "Now on Sale!" },
-  ];
-  let [heroCount, setHeroCount] = useState(0);
-  useEffect(()=>{
-    let interval=setInterval(()=>{
-      setHeroCount(prevCount=>(prevCount===3?0:prevCount+1))
-    },3000)
-    return ()=>clearInterval(interval)
-  },[])
+  const [heroCount, setHeroCount] = useState(0);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setHeroCount((prevCount) => (prevCount === HERO_DATA.length - 1 ? 0 : prevCount + 1));
+    }, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   return (
-    <div className="overflow-x-hidden relative top-[70px]">
-      <div className="lg:h-[100vh] md:h-[50vh] sm:h-[30vh] w-[100vw] bg-gradient-to-l from-[#110c14] to-[#183e33]">
+    <main className="w-full pt-[70px] bg-[#0b181b]">
+      <section className="relative w-full min-h-[460px] sm:min-h-[520px] lg:h-[calc(100vh-70px)] lg:max-h-[720px] bg-[#0b181b] overflow-hidden">
         <Background heroCount={heroCount} />
-        <Hero heroCount={heroCount} setHeroCount={setHeroCount} heroData={heroData[heroCount]}/>
-      </div>
-      <Product/>
-      <OurPolicy/>
-      <NewLetterBox/>
-      <Footer/>
-    </div>
+        <Hero
+          heroCount={heroCount}
+          setHeroCount={setHeroCount}
+          heroData={HERO_DATA[heroCount]}
+          totalSlides={HERO_DATA.length}
+        />
+      </section>
+      <Product />
+      <OurPolicy />
+      <NewLetterBox />
+      <Footer />
+    </main>
   );
 }
 

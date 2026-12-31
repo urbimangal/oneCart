@@ -5,12 +5,15 @@ import { BrowserRouter } from 'react-router-dom'
 import AuthContext from './context/AuthContext.jsx'
 import UserContext from './context/UserContext.jsx'
 import ShopContext from './context/ShopContext.jsx'
+import CompareProvider from './context/CompareContext.jsx'
 createRoot(document.getElementById('root')).render(
   <BrowserRouter>
     <AuthContext>
       <UserContext>
         <ShopContext>
-          <App/>
+          <CompareProvider>
+            <App/>
+          </CompareProvider>
         </ShopContext>
       </UserContext>
     </AuthContext>

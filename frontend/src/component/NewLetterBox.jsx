@@ -1,19 +1,51 @@
-import React from 'react'
+import React, { useState } from "react";
 
 function NewLetterBox() {
-    const handleSubmit=(e)=>{
-        e.preventDefault()
-    }
+  const [email, setEmail] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (!email.trim()) return;
+    setSubmitted(true);
+    setEmail("");
+  };
+
   return (
-    <div className='w-[100%] h-[40vh] bg-gradient-to-l from-[#110c14] to-[#101f23] flex items-center justify-start gap-[10px] flex-col pb-[200px]'>
-      <p className='md:text-[30px] text-[20px] text-[#8ee2d9] font-semibold px-[20px]'>Subscribe now & get 20% off</p>
-      <p className='md:text-[18px] text-[14px] text-center text-blue-100 font-semibold px-[20px]'>Subscribe now and enjoy exclusive savings, special deals, and early access to new collections.</p>
-      <form onSubmit={handleSubmit} action="" className='w-[100%] h-[30%] md:h-[50%] flex items-center justify-center mt-[20px] gap-[20px] px-[20px]'>
-        <input required type="text" placeholder='Enter Your Email' className='placeholder:text-[black] bg-slate-300 w-[600px] max-w-[60%] h-[40px] px-[20px] rounded-lg shadow-sm shadow-black' />
-        <button type='submit' className='text-[15px] md:text-[16px] px-[10px] md:px-[30px] bg-zinc-700 text-white flex items-center justify-center gap-[20px] border-[1px] border-zinc-600 rounded-lg shadow-sm shadow-black h-[40px] cursor-pointer'>Subscribe</button>
-      </form>
-    </div>
-  )
+    <section className="w-full bg-gradient-to-b from-[#0c1a1d] to-[#081214] border-t border-slate-800/60 py-14 md:py-16">
+      <div className="max-w-2xl mx-auto px-4 text-center">
+        <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+          Stay in the loop with <span className="text-teal-400">OneCart</span>
+        </h2>
+        <p className="text-sm sm:text-base text-slate-400 mt-2">
+          Get updates on new collections, seasonal launches, and marketplace news.
+        </p>
+
+        {submitted ? (
+          <div className="mt-6 px-4 py-3 rounded-xl bg-teal-950/70 border border-teal-700/60 text-teal-200 text-sm">
+            Thanks for your interest! Newsletter dispatch is not enabled in this environment yet.
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-6 flex flex-col sm:flex-row gap-3 justify-center">
+            <input
+              required
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Enter your email address"
+              className="flex-1 max-w-md h-11 px-4 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-teal-400"
+            />
+            <button
+              type="submit"
+              className="h-11 px-6 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer shrink-0"
+            >
+              Subscribe
+            </button>
+          </form>
+        )}
+      </div>
+    </section>
+  );
 }
 
-export default NewLetterBox
+export default NewLetterBox;

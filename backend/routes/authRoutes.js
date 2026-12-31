@@ -2,6 +2,7 @@ import express from "express";
 import {
   adminLogin,
   forgotPassword,
+  getSession,
   googleLogin,
   login,
   logout,
@@ -10,6 +11,8 @@ import {
 } from "../controller/authController.js";
 
 const authRoute = express.Router();
+
+authRoute.get("/session", getSession);
 
 authRoute.post("/registration", registration);
 authRoute.post("/register", registration);

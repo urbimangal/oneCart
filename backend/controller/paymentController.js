@@ -97,10 +97,11 @@ export const createPaymentOrder = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("createPaymentOrder error:", error);
+    const errMsg = error?.error?.description || error?.message || "Failed to create payment order.";
+    console.error("createPaymentOrder error:", errMsg);
     return res.status(500).json({
       success: false,
-      message: error.message || "Failed to create payment order.",
+      message: errMsg,
     });
   }
 };
@@ -109,7 +110,16 @@ export const verifyPaymentSignatureHandler = async (req, res) => {
   try {
     const { orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
 
-    if (!orderId || !razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+    if (
+      typeof orderId !== "string" ||
+      typeof razorpayOrderId !== "string" ||
+      typeof razorpayPaymentId !== "string" ||
+      typeof razorpaySignature !== "string" ||
+      !orderId ||
+      !razorpayOrderId ||
+      !razorpayPaymentId ||
+      !razorpaySignature
+    ) {
       return res.status(400).json({
         success: false,
         message: "Missing required payment verification fields: orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature.",

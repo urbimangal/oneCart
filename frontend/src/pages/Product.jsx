@@ -1,17 +1,16 @@
-import React from 'react'
-import LatestCollection from '../component/LatestCollection'
-import BestSeller from '../component/BestSeller'
+import React from "react";
+import LatestCollection from "../component/LatestCollection";
+import BestSeller from "../component/BestSeller";
+import RecommendedForYou from "../component/RecommendedForYou";
 
 function Product() {
   return (
-    <div className='w-[100vw] min-h-[100vh] bg-gradient-to-l from-[#110c14] to-[#122528] flex items-center justify-start flex-col py-[20px]'>
-      <div className='w-[100%] min-h-[70px] flex items-center justify-center gap-[10px] flex-col'>
-        <LatestCollection/>
-      </div>
-      <div className='w-[100%] min-h-[70px] flex items-center justify-center gap-[10px] flex-col'>
-        <BestSeller/>
-      </div>
+    <div className="w-full bg-gradient-to-b from-[#0b181b] to-[#0e1e21]">
+      <LatestCollection />
+      <BestSeller />
+      <RecommendedForYou />
     </div>
-  )
+  );
 }
-export default Product
+
+export default Product;

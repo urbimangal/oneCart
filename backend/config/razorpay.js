@@ -2,6 +2,7 @@ import Razorpay from "razorpay";
 import crypto from "crypto";
 
 let razorpayClient = null;
+let cachedCredentialsKey = null;
 
 export const isSimulationAllowed = () => {
   return (
@@ -22,11 +23,15 @@ export const getRazorpayInstance = () => {
     }
   }
 
-  if (!razorpayClient && key_id && key_secret) {
-    razorpayClient = new Razorpay({
-      key_id,
-      key_secret,
-    });
+  if (key_id && key_secret) {
+    const credsKey = `${key_id}:${key_secret}`;
+    if (!razorpayClient || cachedCredentialsKey !== credsKey) {
+      razorpayClient = new Razorpay({
+        key_id,
+        key_secret,
+      });
+      cachedCredentialsKey = credsKey;
+    }
   }
   return razorpayClient;
 };
@@ -34,7 +39,7 @@ export const getRazorpayInstance = () => {
 export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) => {
   const amountInPaise = Math.round(Number(amountInINR) * 100);
 
-  if (isNaN(amountInPaise) || amountInPaise < 100) {
+  if (!Number.isInteger(amountInPaise) || amountInPaise < 100) {
     throw new Error("Invalid order amount. Amount must be at least ₹1.00 (100 paise)");
   }
 
@@ -57,11 +62,12 @@ export const createRazorpayOrder = async ({ amountInINR, receipt, notes = {} }) 
       });
       return rzpOrder;
     } catch (err) {
-      console.error("Razorpay API order creation failed:", err.message);
+      const errMsg = err?.error?.description || err?.message || "Unknown Razorpay gateway error";
+      console.error("Razorpay API order creation failed:", errMsg);
       if (isSimulationAllowed()) {
-        console.warn("Test mode: simulating order creation following gateway error:", err.message);
+        console.warn("Test mode: simulating order creation following gateway error:", errMsg);
       } else {
-        throw new Error(`Razorpay gateway order creation failed: ${err.message}`);
+        throw new Error(`Razorpay gateway order creation failed: ${errMsg}`);
       }
     }
   }

@@ -1,34 +1,55 @@
-import React from 'react'
-import Title from './Title'
+import React from "react";
+import Title from "./Title";
 import { TbRosetteDiscountCheckFilled } from "react-icons/tb";
 import { RiExchangeFundsLine } from "react-icons/ri";
 import { BiSupport } from "react-icons/bi";
+
+const POLICIES = [
+  {
+    icon: RiExchangeFundsLine,
+    title: "Easy Exchange Policy",
+    description: "Simple and hassle-free exchanges across eligible items.",
+  },
+  {
+    icon: TbRosetteDiscountCheckFilled,
+    title: "7-Day Return Guarantee",
+    description: "Shop confidently with our 7-day return window on eligible orders.",
+  },
+  {
+    icon: BiSupport,
+    title: "Dedicated Support",
+    description: "Responsive customer support whenever you need help with an order.",
+  },
+];
+
 function OurPolicy() {
   return (
-    <div className='w-full flex items-center justify-start flex-col bg-gradient-to-l from-[#110c14] to-[#101f23] gap-[50px] pb-[80px]'>
-      <div className='h-[8%] w-[100%] text-center mt-[70px]'>
-        <Title text1={"OUR"} text2={"POLICY"} /> 
-        <p className='w-[100%] m-auto text-[13px] md:text-[20px] px-[10px] text-blue-100'>Customer-Friendly Policies - Committed to Your Satisfaction and Safety</p>
+    <section className="w-full bg-[#0c1a1d] border-t border-slate-800/70 py-14 md:py-20">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="text-center mb-10">
+          <Title text1="OUR" text2="PROMISE" />
+          <p className="text-sm md:text-base text-slate-400 mt-1 max-w-xl mx-auto">
+            Customer-friendly policies designed for safe, reliable multi-vendor shopping.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {POLICIES.map(({ icon: Icon, title, description }) => (
+            <div
+              key={title}
+              className="bg-slate-950/60 border border-slate-800/80 hover:border-teal-500/40 rounded-2xl p-7 text-center flex flex-col items-center gap-3 transition-colors"
+            >
+              <div className="w-12 h-12 rounded-xl bg-teal-950/90 border border-teal-800/60 flex items-center justify-center text-teal-400">
+                <Icon className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-semibold text-white">{title}</h3>
+              <p className="text-sm text-slate-400 leading-relaxed">{description}</p>
+            </div>
+          ))}
+        </div>
       </div>
-      <div className='w-full md:min-h-[50%] h-[30%] flex items-start justify-center flex-wrap md:flex-row lg:gap-[50px] gap-[80px] md:mt-8'>
-        <div className='w-[400px] max-w-[90%] h-[60%] flex items-center justify-center flex-col gap-[10px] md:w-[30%]'>
-            <RiExchangeFundsLine className='text-[40px] md:text-[60px] text-blue-200' />
-            <p className='font-semibold md:text-[25px] text-[19px] text-blue-100 '>Easy Exchange Policy</p>
-            <p className='font-semibold md:text-[18px] text-[12px] text-[aliceblue] text-center'>Exchange Made Easy - Quick, Simple, and Customer-Friendly Process</p>
-        </div>
-        <div className='w-[400px] max-w-[90%] h-[60%] flex items-center justify-center flex-col gap-[10px] md:w-[30%]'>
-            <TbRosetteDiscountCheckFilled className='text-[40px] md:text-[60px] text-blue-200' />
-            <p className='font-semibold md:text-[25px] text-[19px] text-blue-100 '>7 Days Return Policy</p>
-            <p className='font-semibold md:text-[18px] text-[12px] text-[aliceblue] text-center'>Shop with Confidence - 7 Days Easy Return Guarantee</p>
-        </div>
-        <div className='w-[400px] max-w-[90%] h-[60%] flex items-center justify-center flex-col gap-[10px] md:w-[30%]'>
-            <BiSupport className='text-[40px] md:text-[60px] text-blue-200' />
-            <p className='font-semibold md:text-[25px] text-[19px] text-blue-100 '>Best Customer Support</p>
-            <p className='font-semibold md:text-[18px] text-[12px] text-[aliceblue] text-center'>Trusted Customer Support - Your Satisfaction Is Our Priority</p>
-        </div>
-      </div>
-    </div>
-  )
+    </section>
+  );
 }
 
-export default OurPolicy
+export default OurPolicy;
