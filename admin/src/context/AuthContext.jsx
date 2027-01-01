@@ -1,8 +1,19 @@
 import React from 'react'
 import { createContext } from 'react'
 export const AuthDataContext=createContext()
-function AuthContext({children}) {
-    let serverUrl = import.meta.env.VITE_SERVER_URL || "http://localhost:8000"
+const PROD_BACKEND_URL = "https://onecart-backend-8d6y.onrender.com";
+const DEV_BACKEND_URL = "http://localhost:8000";
+
+function resolveServerUrl() {
+  const configured = import.meta.env.VITE_SERVER_URL;
+  if (configured && configured.trim()) {
+    return configured.trim().replace(/\/+$/, "");
+  }
+  return import.meta.env.PROD ? PROD_BACKEND_URL : DEV_BACKEND_URL;
+}
+
+function AuthContext({ children }) {
+  const serverUrl = resolveServerUrl();
     let value={
         serverUrl
     }
